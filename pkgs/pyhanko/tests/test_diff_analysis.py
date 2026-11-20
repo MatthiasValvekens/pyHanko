@@ -1967,6 +1967,44 @@ def test_sign_reject_freed(forbid_freeing):
 
 
 @freeze_time("2020-11-01")
+def test_sign_free_never_used_slot():
+    w = IncrementalPdfFileWriter(BytesIO(MINIMAL_ONE_FIELD))
+    out = signers.sign_pdf(
+        w,
+        signature_meta=signers.PdfSignatureMetadata(field_name='Sig1'),
+        signer=FROM_CA,
+    )
+
+    # append a free entry for an object ID that was never in use
+    r = PdfFileReader(out)
+    last_startxref = r.last_startxref
+    unused_idnum = r.trailer_view['/Size'] + 5
+    len_out = out.seek(0, os.SEEK_END)
+    out.write(
+        b'\n'.join(
+            [
+                b'xref',
+                b'%d 1' % unused_idnum,
+                b'0000000000 00001 f ',
+                b'trailer<</Prev %d/Size %d>>'
+                % (last_startxref, unused_idnum + 1),
+                b'startxref',
+                b'%d' % len_out,
+                b'%%EOF',
+            ]
+        )
+    )
+    r = PdfFileReader(out)
+    last_rev = r.xrefs.total_revisions - 1
+    assert r.xrefs.refs_freed_in_revision(last_rev) == set()
+
+    val_status = validate_pdf_signature(
+        r.embedded_signatures[0], simple_v_context()
+    )
+    assert val_status.modification_level == ModificationLevel.LTA_UPDATES
+
+
+@freeze_time("2020-11-01")
 def test_not_all_paths_cleared():
     w = IncrementalPdfFileWriter(BytesIO(MINIMAL_ONE_FIELD))
     # make /Fields indirect

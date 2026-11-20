@@ -356,8 +356,40 @@ def test_refree_dead_object():
     r = PdfFileReader(BytesIO(fmt_dummy_xrefs(xrefs)))
     assert r.xrefs.total_revisions == 2
     assert generic.Reference(1, 0) not in r.xrefs.refs_freed_in_revision(0)
-    assert generic.Reference(1, 0) in r.xrefs.refs_freed_in_revision(1)
+    # the object was already dead, so nothing is freed
+    assert generic.Reference(1, 0) not in r.xrefs.refs_freed_in_revision(1)
     assert generic.Reference(1, 0) in r.xrefs.explicit_refs_in_revision(1)
+
+
+def test_free_never_used_slot():
+    xrefs = [
+        [
+            b'0 3',
+            b'0000000000 65535 f',
+            b'0000000100 00000 n',
+            b'0000000200 00000 n',
+        ],
+        [b'0 1', b'0000000000 65535 f', b'5 1', b'0000000000 00001 f'],
+    ]
+
+    r = PdfFileReader(BytesIO(fmt_dummy_xrefs(xrefs, manual_size=6)))
+    assert r.xrefs.total_revisions == 2
+    assert r.xrefs.refs_freed_in_revision(1) == set()
+    assert generic.Reference(5, 0) in r.xrefs.explicit_refs_in_revision(1)
+
+
+def test_free_in_first_revision():
+    xrefs = [
+        [
+            b'0 3',
+            b'0000000000 65535 f',
+            b'0000000000 00001 f',
+            b'0000000200 00000 n',
+        ],
+    ]
+
+    r = PdfFileReader(BytesIO(fmt_dummy_xrefs(xrefs)))
+    assert r.xrefs.refs_freed_in_revision(0) == set()
 
 
 def test_forbid_obj_kill():

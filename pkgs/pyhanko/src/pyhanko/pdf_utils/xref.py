@@ -1187,16 +1187,27 @@ class XRefCache:
         Look up the object refs for all objects explicitly freed
         in a given revision.
 
+        Only refs that were in use in the preceding revision are taken into
+        account. Free entries for refs that were never used, or were already
+        free, do not remove anything from the document.
+
         :param revision:
             A revision number. The oldest revision is zero.
         :return:
             A set of Reference objects.
         """
+        if revision == 0:
+            return set()
         section = self._xref_sections[revision]
-        return {
+        freed_refs = (
             generic.Reference(idnum, gen - 1, pdf=self.reader)
             for idnum, gen in section.xref_data.freed.items()
             if gen > 0  # don't acknowledge "dead" objects as freeings
+        )
+        return {
+            ref
+            for ref in freed_refs
+            if self.get_historical_ref(ref, revision - 1) is not None
         }
 
     def get_startxref_for_revision(self, revision) -> int:
