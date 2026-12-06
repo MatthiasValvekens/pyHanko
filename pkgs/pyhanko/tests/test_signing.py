@@ -1559,9 +1559,14 @@ async def test_ed25519_digest_params_pades_and_external():
 
 @freeze_time('2020-11-01')
 @pytest.mark.parametrize(
-    'signer_label', ['signer1', 'signer1_65', 'signer1_87']
+    'signer_label, expected_digest',
+    [
+        ('signer1', 'sha256'),
+        ('signer1_65', 'sha384'),
+        ('signer1_87', 'sha512'),
+    ],
 )
-def test_mldsa44(signer_label):
+def test_mldsa_default_digest(signer_label, expected_digest):
     signer = signers.SimpleSigner(
         signing_cert=TESTING_CA_MLDSA.get_cert(CertLabel(signer_label)),
         signing_key=TESTING_CA_MLDSA.key_set.get_private_key(
@@ -1580,7 +1585,16 @@ def test_mldsa44(signer_label):
     r = PdfFileReader(out)
     s = r.embedded_signatures[0]
     status = val_untrusted(s)
-    assert status.md_algorithm == 'sha256'
+    assert status.md_algorithm == expected_digest
+    if expected_digest == 'sha512':
+        digest = s.signer_info['digest_algorithm']
+        assert digest['parameters'].dump() == b''
+        (signed_data_digest,) = s.signed_data['digest_algorithms']
+        assert signed_data_digest.dump() == digest.dump()
+        cms_protection = find_unique_cms_attribute(
+            s.signer_info['signed_attrs'], 'cms_algorithm_protection'
+        )
+        assert cms_protection['digest_algorithm'].dump() == digest.dump()
 
 
 @freeze_time('2020-11-01')

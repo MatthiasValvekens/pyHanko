@@ -1692,7 +1692,10 @@ def select_suitable_signing_md(key: keys.PublicKeyInfo) -> str:
         return _with_thresholds(key.bit_size, RSA_THRESHOLDS)
     elif key_algo == 'ec':
         return _with_thresholds(key.bit_size, ECC_THRESHOLDS)
-    elif key_algo == 'ed25519':
+    # RFC 9882, Table 1: SHA-256 remains suitable for ML-DSA-44.
+    elif key_algo == 'mldsa65':
+        return 'sha384'
+    elif key_algo in ('ed25519', 'mldsa87'):
         return 'sha512'
     elif key_algo == 'ed448':
         return 'shake256'
