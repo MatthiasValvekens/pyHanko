@@ -372,8 +372,8 @@ def format_cms_digest_algorithm(
     """
     Format a :class:`~.algos.DigestAlgorithm` identifier for CMS signature
     structures (``SignerInfo.digestAlgorithm``, ``SignedData.digestAlgorithms``
-    and ``CMSAlgorithmProtection.digestAlgorithm``), applying RFC 8419 encoding
-    rules for EdDSA mechanisms.
+    and ``CMSAlgorithmProtection.digestAlgorithm``), applying the encoding rules for
+    EdDSA (RFC 8419) and ML-DSA (RFC 9882).
 
     :param digest_algorithm:
         Name of the digest algorithm.
@@ -387,6 +387,12 @@ def format_cms_digest_algorithm(
     if sig_algo == 'ed25519' and digest == 'sha512':
         # RFC 8419 §3.1 requires id-sha512 with absent parameters for Ed25519.
         # asn1crypto's _ForceNullParameters adds NULL unless explicitly cleared.
+        return algos.DigestAlgorithm({'algorithm': digest, 'parameters': None})
+    if sig_algo in ('mldsa44', 'mldsa65', 'mldsa87') and digest in (
+        'sha512',
+        'shake256',
+    ):
+        # RFC 9882 requires absent parameters for id-sha512 and id-shake256.
         return algos.DigestAlgorithm({'algorithm': digest, 'parameters': None})
     if sig_algo == 'ed448' and digest == 'shake256':
         # RFC 8419 §3.1 requires id-shake256-len with length 512 for Ed448.
