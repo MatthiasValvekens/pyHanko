@@ -299,6 +299,35 @@ def _check_ot_tag(tag):
     return tag
 
 
+_LAYOUT_TABLES = ('GDEF', 'GSUB', 'GPOS')
+
+
+def _predrop_layout_tables(tt: ttLib.TTFont, options: subset.Options):
+    """
+    Remove the OpenType layout tables that the subsetter is configured to
+    drop before handing the font over to it.
+
+    The subsetter would drop these tables anyway, so this does not change the
+    result. However, since version 4.68, fontTools fully decompiles the layout
+    tables at the start of :meth:`subset.Subsetter.subset`, before pruning
+    them. For fonts with large ``GSUB``/``GPOS`` tables, that dominates the
+    cost of subsetting.
+    """
+    to_drop = [
+        tag
+        for tag in _LAYOUT_TABLES
+        if tag in options.drop_tables and tag in tt
+    ]
+    # fontTools drops a legacy 'kern' table when the font (still) has a GPOS
+    # table at the time 'kern' is processed, which is before the layout tables
+    # are pruned. Mirror that, since GPOS will be gone by then.
+    if 'GPOS' in to_drop and 'kern' in tt and not options.legacy_kern:
+        to_drop.append('kern')
+    for tag in to_drop:
+        # this does not load the table
+        del tt[tag]
+
+
 def _read_ps_name(tt: ttLib.TTFont) -> str:
     ps_name = None
     try:
@@ -608,6 +637,7 @@ class GlyphAccumulator(FontEngine):
             # TODO look into how that works
             options.retain_gids = True
 
+        _predrop_layout_tables(self.tt, options)
         subsetter: subset.Subsetter = subset.Subsetter(options=options)
         subsetter.populate(gids=list(self._glyphs.keys()))
         subsetter.subset(self.tt)
