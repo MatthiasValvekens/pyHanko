@@ -2837,6 +2837,24 @@ Initial release.
 pyhanko-certvalidator
 ---------------------
 
+
+.. _certvalidator-release-0.33.1:
+
+0.33.1
+======
+
+*Release date:* 2026-12-08
+
+
+ * Fix OCSP responder impersonation flaw.
+ * Raise ``InvalidSignature`` on key type/algorithm mismatch.
+ * Race CRL fetches across interchangeable distribution points.
+ * Release waiters when a queued fetch job is cancelled.
+ * Remove ``get_relevant_crl_dps``. *Note:* this is technically a breaking change, but probably not one of
+   practical relevance.
+ * Drop support for Python 3.10.
+
+
 .. _certvalidator-release-0.33.0:
 
 0.33.0
