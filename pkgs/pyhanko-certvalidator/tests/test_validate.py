@@ -5,8 +5,10 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 import pytest
-from asn1crypto import crl, ocsp, x509
+from asn1crypto import core, crl, keys, ocsp, x509
 from asn1crypto.util import timezone
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 from freezegun import freeze_time
 from pyhanko_certvalidator import PKIXValidationParams
 from pyhanko_certvalidator.authority import Authority, CertTrustAnchor
@@ -54,6 +56,7 @@ from .common import (
     load_crl,
     load_nist_cert,
     load_nist_crl,
+    load_ocsp_response,
     load_openssl_ors,
 )
 
@@ -286,6 +289,98 @@ def test_multitasking_ocsp():
     path = paths[0]
     assert 3 == len(path)
     validate_path(vc, path)
+
+
+def _impersonate_issuer(
+    issuer: x509.Certificate, attacker_key: ec.EllipticCurvePrivateKey
+) -> x509.Certificate:
+    # Everything copied from the real issuer is public; only the key differs,
+    # so the resulting certificate's signature does not verify.
+    tbs = x509.TbsCertificate.load(issuer['tbs_certificate'].dump())
+    tbs['subject_public_key_info'] = keys.PublicKeyInfo.load(
+        attacker_key.public_key().public_bytes(
+            serialization.Encoding.DER,
+            serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+    )
+    return x509.Certificate(
+        {
+            'tbs_certificate': tbs,
+            'signature_algorithm': issuer['signature_algorithm'],
+            'signature_value': issuer['signature_value'],
+        }
+    )
+
+
+def _forge_good_ocsp_response(
+    genuine: ocsp.OCSPResponse,
+    fake_issuer: x509.Certificate,
+    attacker_key: ec.EllipticCurvePrivateKey,
+) -> ocsp.OCSPResponse:
+    basic = genuine.basic_ocsp_response
+    tbs = ocsp.ResponseData.load(basic['tbs_response_data'].dump())
+    tbs['responder_id'] = ocsp.ResponderId(
+        name='by_key', value=fake_issuer.public_key.sha1
+    )
+    tbs['responses'][0]['cert_status'] = ocsp.CertStatus(
+        name='good', value=core.Null()
+    )
+    signature = attacker_key.sign(tbs.dump(), ec.ECDSA(hashes.SHA256()))
+    forged_basic = ocsp.BasicOCSPResponse(
+        {
+            'tbs_response_data': tbs,
+            'signature_algorithm': {'algorithm': 'sha256_ecdsa'},
+            'signature': signature,
+            'certs': [fake_issuer],
+        }
+    )
+    return ocsp.OCSPResponse(
+        {
+            'response_status': 'successful',
+            'response_bytes': {
+                'response_type': 'basic_ocsp_response',
+                'response': forged_basic,
+            },
+        }
+    )
+
+
+def _freshness_validation_context(
+    alice_ocsp: ocsp.OCSPResponse,
+) -> ValidationContext:
+    certs_dir = os.path.join('freshness', 'certs')
+    return ValidationContext(
+        trust_roots=[load_cert_object(certs_dir, 'root.crt')],
+        other_certs=[load_cert_object(certs_dir, 'interm.crt')],
+        ocsps=[alice_ocsp],
+        crls=[load_crl('freshness', 'root-2020-12-10.crl')],
+        revinfo_policy=CertRevTrustPolicy(
+            RevocationCheckingPolicy.from_legacy('require')
+        ),
+        moment=datetime(2020, 12, 10, tzinfo=timezone.utc),
+    )
+
+
+@pytest.mark.asyncio
+async def test_ocsp_responder_impersonating_issuer_rejected():
+    certs_dir = os.path.join('freshness', 'certs')
+    alice = load_cert_object(certs_dir, 'alice.crt')
+    interm = load_cert_object(certs_dir, 'interm.crt')
+    revoked_resp = load_ocsp_response('freshness', 'alice-2020-12-10.ors')
+
+    vc = _freshness_validation_context(revoked_resp)
+    (path,) = await vc.path_builder.async_build_paths(alice)
+    with pytest.raises(RevokedError):
+        await async_validate_path(vc, path)
+
+    attacker_key = ec.generate_private_key(ec.SECP256R1())
+    forged_resp = _forge_good_ocsp_response(
+        revoked_resp, _impersonate_issuer(interm, attacker_key), attacker_key
+    )
+    vc = _freshness_validation_context(forged_resp)
+    (path,) = await vc.path_builder.async_build_paths(alice)
+    with pytest.raises(InsufficientRevinfoError):
+        await async_validate_path(vc, path)
 
 
 @dataclass(frozen=True)

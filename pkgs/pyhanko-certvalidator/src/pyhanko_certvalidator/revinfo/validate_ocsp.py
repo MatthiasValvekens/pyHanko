@@ -293,13 +293,7 @@ def _precheck_ocsp_responder_auth(
         isinstance(issuer, AuthorityWithCert)
         and issuer.certificate.issuer_serial == responder_cert.issuer_serial
     ):
-        issuer_cert = issuer.certificate
-        # let's check whether the certs are actually the same
-        # (by comparing the signatures as a proxy)
-        # -> literal interpretation of 4.2.2.2 in RFC 6960
-        issuer_sig = bytes(issuer_cert['signature_value'])
-        responder_sig = bytes(responder_cert['signature_value'])
-        return issuer_sig == responder_sig
+        return issuer.certificate.dump() == responder_cert.dump()
     # If OCSP is being delegated
     # check whether the relevant OCSP-related extensions are present.
     # Also, explicitly disallow delegation for attribute authorities
