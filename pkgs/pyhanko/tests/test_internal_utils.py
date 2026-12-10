@@ -2395,3 +2395,40 @@ def test_malformed_prev():
         pytest.raises(misc.PdfReadError, match="Expected /Prev to be a number"),
     ):
         PdfFileReader(f)
+
+
+@pytest.mark.parametrize(
+    'new_startxref,err',
+    [
+        (b'-1', 'points outside the file'),
+        (b'9223372036854775808', 'points outside the file'),
+        (b'1', 'Failed to locate xref section'),
+        (b'startxref\x16565', 'startxref not found'),
+    ],
+)
+@pytest.mark.parametrize('strict', [True, False])
+def test_malformed_startxref(new_startxref, err, strict):
+    data = MINIMAL.replace(b'startxref\n565', b'startxref\n' + new_startxref)
+    if new_startxref.startswith(b'startxref'):
+        data = MINIMAL.replace(b'startxref\n565', new_startxref)
+    assert data != MINIMAL
+    with pytest.raises(misc.PdfReadError, match=err):
+        PdfFileReader(BytesIO(data), strict=strict)
+
+
+def test_negative_prev():
+    data = MINIMAL.replace(b'/Size 5\n  >>', b'/Size 5\n  /Prev -1\n  >>')
+    assert data != MINIMAL
+    with pytest.raises(misc.PdfReadError, match='points outside the file'):
+        PdfFileReader(BytesIO(data))
+
+
+@pytest.mark.parametrize('loc', [b'-1', b'9223372036854775808'])
+@pytest.mark.parametrize('strict', [True, False])
+def test_out_of_bounds_hybrid_xref_stm(loc, strict):
+    from pyhanko_testing_commons.test_data.samples import MINIMAL_HYBRID
+
+    data = MINIMAL_HYBRID.replace(b'/XRefStm 504', b'/XRefStm ' + loc)
+    assert data != MINIMAL_HYBRID
+    with pytest.raises(misc.PdfReadError, match='points outside the file'):
+        PdfFileReader(BytesIO(data), strict=strict)
