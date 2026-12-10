@@ -127,7 +127,10 @@ def process_data_at_eof(stream) -> int:
         # 'startxref' may be on the same line as the location
         if not line.startswith(b"startxref"):
             raise PdfReadError("startxref not found")
-        startxref = int(line[9:].strip())
+        try:
+            startxref = int(line[9:].strip())
+        except ValueError:
+            raise PdfReadError("startxref not found")
         logger.warning("startxref on same line as offset")
     else:
         line = read_next_end_line(stream)

@@ -777,6 +777,7 @@ class XRefBuilder:
             # TODO: employ similar off-by-n tolerances for hybrid xref sections
             #  as for regular ones? Probably YAGNI, but putting it out there
             #  for future review.
+            _check_xref_location(stream, hybrid_xref_stm_loc, '/XRefStm')
             stream.seek(hybrid_xref_stm_loc)
             stream_ref, xrefstream = self._read_xref_stream_object()
 
@@ -822,6 +823,7 @@ class XRefBuilder:
         err_count = 0
         startxrefs_seen = set()
         while startxref is not None:
+            _check_xref_location(stream, startxref, 'startxref')
             # Would be even better if we could just verify that
             # /Prev always comes before the current startxref,
             # but unfortunately Linearised PDF relies on being able to
@@ -1034,10 +1036,23 @@ class TrailerDictionary(generic.PdfObject):
         )
 
 
+def _check_xref_location(stream, location: int, what: str):
+    pos = stream.tell()
+    stream.seek(0, os.SEEK_END)
+    file_size = stream.tell()
+    stream.seek(pos)
+    if not 0 <= location < file_size:
+        raise PdfReadError(f"{what} value {location} points outside the file")
+
+
 def _attempt_startxref_correction(stream, startxref):
     # couldn't process data at location pointed to by startxref.
     # Let's see if we can find the xref table nearby, as we've observed this
     # error with an off-by-one before.
+    if stream.tell() < 11:
+        # nothing to correct this close to the header (and looking back
+        # would take us before the start of the file)
+        raise PdfReadError(f"Failed to locate xref section at {startxref}")
     stream.seek(-11, os.SEEK_CUR)
     tmp = stream.read(20)
     xref_loc = tmp.find(b"xref")
