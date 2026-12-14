@@ -3366,11 +3366,11 @@ wheels = [
 
 [[package]]
 name = "uritools"
-version = "7.0.1"
+version = "7.0.3"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/60/02/88acd6b71ad0984fb8e1886f988f3a8ecd1eedfff2b27a11d1ce2302ef48/uritools-7.0.1.tar.gz", hash = "sha256:abf09f899b925fad05407d7f39061318c6be62cce065db727a024daadf96eebf", size = 26860, upload-time = "2026-11-19T19:57:19.051Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/35/79/be30f7f63e7b28096171839b1cbad8542c26398c2999b3ec754b7047405b/uritools-7.0.3.tar.gz", hash = "sha256:4b3583376a3c050028ff618130f6d9aa5a4a53326a0642c9c1dad851dd82bfb4", size = 29387, upload-time = "2026-12-08T22:08:28.823Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a0/20/075b0b5bed54848fd685b1354fe130983ed3b3b008c6818c8b1ef135181e/uritools-7.0.1-py3-none-any.whl", hash = "sha256:68ef533cebb6b5b6a79cc94c9e8c06d7521e3fe60a11f6689ec51795f25b4617", size = 12600, upload-time = "2026-11-19T19:57:17.882Z" },
+    { url = "https://files.pythonhosted.org/packages/3b/2f/82884e030326b0ecef245b693532569ac19f01023d7612d8063226cd96ba/uritools-7.0.3-py3-none-any.whl", hash = "sha256:d65981a3fd2e18972a67324834d7e8a013d5998835210b9d06355d6f987f58ce", size = 12940, upload-time = "2026-12-08T22:08:27.793Z" },
 ]
 
 [[package]]
