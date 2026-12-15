@@ -268,6 +268,31 @@ async def test_detached_cms_with_tst():
     assert status.intact
 
 
+@freeze_time('2020-11-01')
+@pytest.mark.asyncio
+async def test_detached_cms_with_tst_unknown_signer_digest():
+    signature = await FROM_CA.async_sign_general_data(
+        b'Hello world!', 'sha256', detached=True, timestamper=DUMMY_TS
+    )
+    signature = cms.ContentInfo.load(signature.dump())
+    sd = signature['content']
+    tst_attr = next(
+        find_cms_attribute_iter(
+            sd['signer_infos'][0]['unsigned_attrs'],
+            'signature_time_stamp_token',
+        )
+    )
+    tst_attr['content']['signer_infos'][0]['digest_algorithm']['algorithm'] = (
+        '2.16.840.1.101.3.4.2.127'
+    )
+    with pytest.raises(SignatureValidationError):
+        await async_validate_detached_cms(
+            b'Hello world!',
+            sd,
+            signer_validation_context=notrust_v_context(),
+        )
+
+
 class _SignatureTSWithDifferentDigestAlgos(UnsignedAttributeProviderSpec):
     def unsigned_attr_providers(
         self,

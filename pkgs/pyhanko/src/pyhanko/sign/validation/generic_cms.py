@@ -505,7 +505,13 @@ async def cms_basic_validation(
     if raw_digest is None:
         # this means that there should be encapsulated data
         raw = bytes(eci['content'])
-        md_spec = get_pyca_cryptography_hash(md_algorithm)
+        try:
+            md_spec = get_pyca_cryptography_hash(md_algorithm)
+        except AttributeError as e:
+            raise errors.SignatureValidationError(
+                f"Unknown digest algorithm {md_algorithm!r}",
+                ades_subindication=AdESFailure.FORMAT_FAILURE,
+            ) from e
         md = hashes.Hash(md_spec)
         md.update(raw)
         raw_digest = md.finalize()
