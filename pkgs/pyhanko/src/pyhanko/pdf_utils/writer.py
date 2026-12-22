@@ -86,7 +86,7 @@ def init_xobject_dictionary(
         {
             pdf_name('/BBox'): generic.ArrayObject(
                 list(
-                    map(generic.FloatObject, (0.0, box_height, box_width, 0.0))
+                    map(generic.FloatObject, (0.0, 0.0, box_width, box_height))
                 )
             ),
             pdf_name('/Resources'): resources,
