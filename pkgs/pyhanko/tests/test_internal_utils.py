@@ -2432,3 +2432,9 @@ def test_out_of_bounds_hybrid_xref_stm(loc, strict):
     assert data != MINIMAL_HYBRID
     with pytest.raises(misc.PdfReadError, match='points outside the file'):
         PdfFileReader(BytesIO(data), strict=strict)
+
+
+def test_init_xobject_dictionary_normalized_bbox():
+    xobj = writer.init_xobject_dictionary(b'q Q', 340, 52)
+    bbox = [float(coord) for coord in xobj['/BBox']]
+    assert bbox == [0.0, 0.0, 340.0, 52.0]
