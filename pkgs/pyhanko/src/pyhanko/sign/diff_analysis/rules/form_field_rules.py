@@ -25,6 +25,7 @@ from ..form_rules_api import (
 )
 from ..policy_api import ModificationLevel, SuspiciousModification
 from ..rules_api import Context, ReferenceUpdate, RelativeContext, WhitelistRule
+from ..usage_ledger import summarise_usages
 
 __all__ = [
     'BaseFieldModificationRule',
@@ -854,16 +855,14 @@ def _allow_appearance_update(
             old_ap_raw = old_field.raw_get('/AP')
             if isinstance(old_ap_raw, generic.IndirectObject):
                 # reference count
-                contexts = {
-                    Context.from_absolute(old, path).relative_view
-                    for path in old._get_usages_of_ref(old_ap_raw.reference)
-                }
-                if len(contexts) > 1:
+                usages = old.usage_map.usages_of(old_ap_raw.reference)
+                if len(usages) > 1:
                     raise SuspiciousModification(
                         "Attempted to update an appearance "
                         "stream in an annotation appearance dictionary, "
                         "but that appearance dictionary is used in "
-                        f"multiple contexts: {contexts}."
+                        "multiple contexts: "
+                        f"{summarise_usages(old.usage_map, usages)}."
                     )
             checked_ap_references = True
 

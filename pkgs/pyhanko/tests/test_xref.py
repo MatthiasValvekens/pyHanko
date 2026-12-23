@@ -638,17 +638,15 @@ def test_free_unexpected_jump():
         PdfFileReader(BytesIO(fmt_dummy_xrefs(xrefs)))
 
 
-def test_tagged_path_count():
+def test_tagged_usage_count():
     r = PdfFileReader(BytesIO(MINIMAL_TWO_FIELDS_TAGGED))
     r = r.get_historical_resolver(0)
-    r._load_reverse_xref_cache()
-    # The path simplifier should eliminate all (pseudo-)duplicates refs except
+    # Pointers back up the structure tree should be ignored, so all we have is
     # these three:
     #  - one from the AcroForm hierarchy
     #  - one from the pages tree (through /Annots)
     #  - one from the structure tree
-    paths_to = r._indirect_object_access_cache[generic.Reference(7, 0, r)]
-    assert len(paths_to) == 3
+    assert len(r.usage_map.usages_of(generic.Reference(7, 0, r))) == 3
 
 
 def test_trailer_refs():
