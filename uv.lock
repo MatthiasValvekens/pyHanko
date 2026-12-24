@@ -2516,8 +2516,7 @@ dev = [
     { name = "setuptools" },
     { name = "sigstore" },
     { name = "sphinx" },
-    { name = "sphinx-rtd-theme", version = "0.5.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13'" },
-    { name = "sphinx-rtd-theme", version = "3.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
+    { name = "sphinx-rtd-theme" },
     { name = "tomlkit" },
     { name = "types-python-dateutil" },
     { name = "types-pyyaml" },
@@ -2526,16 +2525,14 @@ dev = [
 ]
 docs = [
     { name = "sphinx" },
-    { name = "sphinx-rtd-theme", version = "0.5.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13'" },
-    { name = "sphinx-rtd-theme", version = "3.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
+    { name = "sphinx-rtd-theme" },
 ]
 docs-build = [
     { name = "pyhanko", extra = ["etsi", "image-support", "opentype", "pkcs11", "qr"] },
     { name = "pyhanko-certvalidator" },
     { name = "pyhanko-cli" },
     { name = "sphinx" },
-    { name = "sphinx-rtd-theme", version = "0.5.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13'" },
-    { name = "sphinx-rtd-theme", version = "3.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
+    { name = "sphinx-rtd-theme" },
 ]
 docs-doctest = [
     { name = "certomancer", extra = ["web-api", "web-api-async"] },
@@ -2545,8 +2542,7 @@ docs-doctest = [
     { name = "pyhanko-certvalidator" },
     { name = "pyhanko-cli" },
     { name = "sphinx" },
-    { name = "sphinx-rtd-theme", version = "0.5.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13'" },
-    { name = "sphinx-rtd-theme", version = "3.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
+    { name = "sphinx-rtd-theme" },
 ]
 lint = [
     { name = "ruff" },
@@ -2987,16 +2983,17 @@ wheels = [
 
 [[package]]
 name = "signxml"
-version = "5.4.1"
+version = "5.6.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "certifi" },
     { name = "cryptography" },
     { name = "lxml" },
+    { name = "tsp-client" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/60/90/972650676976e2a7a257324dea3064b8dc894d9fccf9956c0a6e5dbabf0c/signxml-5.4.1.tar.gz", hash = "sha256:81c0847d6d3b874be8e6e371f6be8e099cd4f86cc8ca8ac875df09ecb9eb7d17", size = 1741924, upload-time = "2026-12-18T02:04:59.173Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/38/79/69da9190fd3cba6c295a76993d66587d1aea80c57e4750491352c8a432fe/signxml-5.6.1.tar.gz", hash = "sha256:3d30bacdd226d48ad098d5026ddd84a9a389f8116291f4bd4a0cce1ea0a2a415", size = 1799674, upload-time = "2026-12-21T00:36:27.552Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/de/d5/ac836fe9e1a35e70817c521c9e088ffabb704073ced27f036b4d89460750/signxml-5.4.1-py3-none-any.whl", hash = "sha256:09d8bb70e17b7aeb2010e7fa82249644eea10e61a49f33d34b01a9e2a1374d19", size = 70513, upload-time = "2026-12-18T02:04:57.601Z" },
+    { url = "https://files.pythonhosted.org/packages/68/7f/6e8b93dd4c4768cd8e0f6eb22c628e79aad242b0962e3bb36d3521a7b7a3/signxml-5.6.1-py3-none-any.whl", hash = "sha256:e98018b6f6d32ee16b7092ee4987c0fa512d1553e0841affd041373effb2e522", size = 85649, upload-time = "2026-12-21T00:36:25.961Z" },
 ]
 
 [[package]]
@@ -3088,29 +3085,8 @@ wheels = [
 
 [[package]]
 name = "sphinx-rtd-theme"
-version = "0.5.1"
-source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "python_full_version == '3.12.*'",
-    "python_full_version < '3.12'",
-]
-dependencies = [
-    { name = "sphinx" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/4e/e5/0d55470572e0a0934c600c4cda0c98209883aaeb45ff6bfbadcda7006255/sphinx_rtd_theme-0.5.1.tar.gz", hash = "sha256:eda689eda0c7301a80cf122dad28b1861e5605cbf455558f3775e1e8200e83a5", size = 2774928, upload-time = "2021-01-04T22:57:24.103Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/76/81/d5af3a50a45ee4311ac2dac5b599d69f68388401c7a4ca902e0e450a9f94/sphinx_rtd_theme-0.5.1-py2.py3-none-any.whl", hash = "sha256:fa6bebd5ab9a73da8e102509a86f3fcc36dec04a0b52ea80e5a033b2aba00113", size = 2793140, upload-time = "2021-01-04T22:57:15.177Z" },
-]
-
-[[package]]
-name = "sphinx-rtd-theme"
 version = "3.1.1"
 source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
-    "python_full_version >= '3.15' and platform_python_implementation == 'PyPy'",
-    "python_full_version >= '3.13' and python_full_version < '3.15'",
-]
 dependencies = [
     { name = "docutils" },
     { name = "sphinx" },
@@ -3197,6 +3173,20 @@ wheels = [
 ]
 
 [[package]]
+name = "tsp-client"
+version = "1.3.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "certifi" },
+    { name = "cryptography" },
+    { name = "requests" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/be/08/18652a2c32caea21dd5d61bd2c5f11c4a26ba6373556a492e6ed84c3180a/tsp_client-1.3.0.tar.gz", hash = "sha256:0edc56f01a533cb5bf3f62658ea9c3daf9015936232f63eceacaf546eea5527f", size = 31826, upload-time = "2026-12-20T23:25:23.321Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/6d/ff/445c1ea601b60578a15429ecfdfd8a2a611911e263f209a1a6b38852b6eb/tsp_client-1.3.0-py3-none-any.whl", hash = "sha256:7538fb46d7c948c4ae0f6e6f82b3c981c9eb2012072013309aecd3895be10f0c", size = 24730, upload-time = "2026-12-20T23:25:22.035Z" },
+]
+
+[[package]]
 name = "tuf"
 version = "7.0.1"
 source = { registry = "https://pypi.org/simple" }
@@ -3229,11 +3219,11 @@ wheels = [
 
 [[package]]
 name = "types-pyyaml"
-version = "6.0.12.20261217"
+version = "6.0.12.20261220"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/9a/37/1e224390143c8abdfba444586e5f393b237aea10ae2811316d02ee108b7d/types_pyyaml-6.0.12.20261217.tar.gz", hash = "sha256:34474947c7dde601b2afef65857add97b9abd5a3f22b84b57202aa5449db892f", size = 19390, upload-time = "2026-12-17T07:51:55.656Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a8/15/2448ba21f33c8a1b1eef7fdc2626dee3064bf46c0d285def28b110db4b8e/types_pyyaml-6.0.12.20261220.tar.gz", hash = "sha256:3b04312cb013424b07765f8ab386cd26b5e2b7f22026afe2ea74e3992726067e", size = 19436, upload-time = "2026-12-20T07:17:30.204Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/94/59/bbfe6fc3205ac9bdd33ccf4814ad076e756aedd603bb9bf3454db4c32cfe/types_pyyaml-6.0.12.20261217-py3-none-any.whl", hash = "sha256:046572601c2bbc19561b8dbc9f9c1fdc3e8c560230f9b36f10c1dcc00e50731d", size = 21488, upload-time = "2026-12-17T07:51:54.898Z" },
+    { url = "https://files.pythonhosted.org/packages/36/78/3c3a46c49bddee9391e86f327088e5a052f188d47f92b5e1b91a7f82ab3f/types_pyyaml-6.0.12.20261220-py3-none-any.whl", hash = "sha256:d64bf06d1c034cfbf3c9abebefdb3df3432511e21703a2225322b1d7f973feee", size = 21498, upload-time = "2026-12-20T07:17:29.359Z" },
 ]
 
 [[package]]
