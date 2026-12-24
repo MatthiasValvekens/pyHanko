@@ -1145,9 +1145,11 @@ def test_mac_wrong_type(encryption_type):
 
     def manipulate(_w, value):
         nonlocal region_start_lazy
+
         # we have to get a little creative here, since overriding the /MAC
         # field directly will break the serialisation logic
-        region_start_lazy = lambda: value['/ByteRange'].first_region_len
+        def region_start_lazy():
+            return value['/ByteRange'].first_region_len
 
     out = _manipulate_standalone(encryption_type, manipulator=manipulate)
 
