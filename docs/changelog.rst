@@ -2837,6 +2837,20 @@ Initial release.
 pyhanko-certvalidator
 ---------------------
 
+.. _certvalidator-release-0.33.2:
+
+0.33.2
+======
+
+*Release date:* 2026-12-24
+
+
+ * Ensure self-authorising CRLs still have their signature validated
+   before the issuer is recorded.
+ * Ensure indirect CRL issuers are named as such.
+ * Do not identify certificates and CRLs by signature value.
+ * Enforce empty and leading-dot DNS name constraints.
+
 
 .. _certvalidator-release-0.33.1:
 
