@@ -68,13 +68,26 @@ def uri_tree_contains(base: str, other: str) -> bool:
 
 
 def dns_tree_contains(base: str, other: str):
+    base = _normalise_host(base)
+    if not base:
+        # every name can be formed by adding labels to the empty name
+        return True
+
+    # RFC 5280 doesn't define the meaning of a leading '.' for DNS names,
+    # but such constraints exist in practice, and are commonly understood to
+    # cover subdomains only (as is the case for URIs).
+    subdomains_only = base[0] == '.'
+    base_labels = base.removeprefix('.').split('.')
+    if not all(base_labels):
+        raise NameConstraintError(
+            f"DNS name constraint '{base}' contains empty labels."
+        )
+
     # check if 'other' consists of adding zero or more labels to 'base'
-    #  (from the left)
-    base_labels = _normalise_host(base).split('.')
+    #  (from the left), or one or more if only subdomains are in scope.
     other_labels = _normalise_host(other).split('.')
-    if len(other_labels) < len(base_labels):
-        return False
-    return len(other_labels) >= len(base_labels) and all(
+    min_label_count = len(base_labels) + (1 if subdomains_only else 0)
+    return len(other_labels) >= min_label_count and all(
         x == y for x, y in zip(reversed(other_labels), reversed(base_labels))
     )
 

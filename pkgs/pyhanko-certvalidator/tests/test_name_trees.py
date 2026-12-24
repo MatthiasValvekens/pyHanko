@@ -1,9 +1,16 @@
 import pytest
+from asn1crypto import x509
 from pyhanko_certvalidator.name_trees import (
+    ExcludedSubtrees,
+    GeneralNameType,
     NameConstraintError,
+    PermittedSubtrees,
+    default_excluded_subtrees,
+    default_permitted_subtrees,
     dns_tree_contains,
     email_tree_contains,
     host_tree_contains,
+    process_general_subtrees,
     uri_tree_contains,
 )
 
@@ -30,10 +37,65 @@ from pyhanko_certvalidator.name_trees import (
         # only ASCII case is folded; RFC 4343 s 3 gives 0xDD/0xFD as a
         # pair that must not match, though str.lower() would fold it
         ('ýexample.com', 'Ýexample.com', False),
+        # any name can be formed by adding labels to the empty name
+        ('', 'example.com', True),
+        ('', 'www.example.com', True),
+        # leading dot: at least one extra label required
+        ('.example.com', 'www.example.com', True),
+        ('.example.com', 'a.b.example.com', True),
+        ('.example.com', 'WWW.EXAMPLE.COM.', True),
+        ('.example.com.', 'www.example.com', True),
+        ('.example.com', 'example.com', False),
+        ('.example.com', 'notexample.com', False),
+        ('.example.com', 'www.example.org', False),
     ],
 )
 def test_dns_tree_contains(base, other, expected):
     assert dns_tree_contains(base, other) is expected
+
+
+@pytest.mark.parametrize('base', ['.', '..', 'example..com', '..example.com'])
+def test_dns_tree_contains_malformed_base(base):
+    with pytest.raises(NameConstraintError, match='empty labels'):
+        dns_tree_contains(base, 'www.example.com')
+
+
+def _dns_subtrees(base: str):
+    # round trip through DER to cover asn1crypto's handling of these names
+    subtrees = x509.GeneralSubtrees(
+        [{'base': x509.GeneralName('dns_name', x509.DNSName(base))}]
+    )
+    return process_general_subtrees(x509.GeneralSubtrees.load(subtrees.dump()))
+
+
+@pytest.mark.parametrize(
+    'base,name,in_tree',
+    [
+        ('', 'www.example.com', True),
+        ('.example.com', 'www.example.com', True),
+        ('.example.com', 'example.com', False),
+        ('.example.com', 'www.example.org', False),
+    ],
+)
+def test_dns_subtree_enforcement(base, name, in_tree):
+    permitted = PermittedSubtrees(default_permitted_subtrees())
+    permitted.intersect_with(_dns_subtrees(base))
+    excluded = ExcludedSubtrees(default_excluded_subtrees())
+    excluded.union_with(_dns_subtrees(base))
+
+    assert permitted.accept_name(GeneralNameType.DNS_NAME, name) is in_tree
+    assert excluded.reject_name(GeneralNameType.DNS_NAME, name) is in_tree
+
+
+def test_malformed_dns_subtree_fails_closed():
+    permitted = PermittedSubtrees(default_permitted_subtrees())
+    permitted.intersect_with(_dns_subtrees('.'))
+    excluded = ExcludedSubtrees(default_excluded_subtrees())
+    excluded.union_with(_dns_subtrees('.'))
+
+    name = 'www.example.org'
+    assert not permitted.accept_name(GeneralNameType.DNS_NAME, name)
+    assert excluded.reject_name(GeneralNameType.DNS_NAME, name)
 
 
 @pytest.mark.parametrize(
