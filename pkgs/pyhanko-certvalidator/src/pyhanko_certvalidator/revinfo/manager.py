@@ -56,6 +56,8 @@ class RevinfoManager:
         self._poe_manager = poe_manager
 
         self._revocation_certs: dict[bytes, x509.Certificate] = {}
+        # Keyed by digest, since signature values can be copied from one
+        # CRL to another.
         self._crl_issuer_map: dict[bytes, x509.Certificate] = {}
 
         self._crls: list[CRLContainer] = []
@@ -173,7 +175,7 @@ class RevinfoManager:
             An ans1crypto.x509.Certificate object
         """
 
-        self._crl_issuer_map[certificate_list.signature] = cert
+        self._crl_issuer_map[certificate_list.sha256] = cert
 
     def check_crl_issuer(self, certificate_list) -> x509.Certificate | None:
         """
@@ -188,7 +190,7 @@ class RevinfoManager:
             issuer
         """
 
-        return self._crl_issuer_map.get(certificate_list.signature)
+        return self._crl_issuer_map.get(certificate_list.sha256)
 
     def currently_available_crls(self) -> list[CRLContainer]:
         """

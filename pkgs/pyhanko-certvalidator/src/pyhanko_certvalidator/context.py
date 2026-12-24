@@ -308,6 +308,8 @@ class ValidationContext:
             )
         self._revinfo_manager = revinfo_manager
 
+        # Keyed by digest, since signature values can be copied from one
+        # certificate to another.
         self._validate_map: dict[bytes, ValidationPath] = {}
 
         self._soft_fail_exceptions: list[Exception] = []
@@ -418,7 +420,7 @@ class ValidationContext:
             A pyhanko_certvalidator.path.ValidationPath object
         """
 
-        self._validate_map[cert.signature] = path
+        self._validate_map[cert.sha256] = path
 
     def check_validation(self, cert):
         """
@@ -436,14 +438,14 @@ class ValidationContext:
         maybe_trust_anchor = self.path_builder.trust_manager.as_trust_anchor(
             AuthorityWithCert(cert)
         )
-        if maybe_trust_anchor and cert.signature not in self._validate_map:
-            self._validate_map[cert.signature] = ValidationPath(
+        if maybe_trust_anchor and cert.sha256 not in self._validate_map:
+            self._validate_map[cert.sha256] = ValidationPath(
                 trust_anchor=maybe_trust_anchor,
                 interm=[],
                 leaf=None,
             )
 
-        return self._validate_map.get(cert.signature)
+        return self._validate_map.get(cert.sha256)
 
     def clear_validation(self, cert):
         """
@@ -453,8 +455,8 @@ class ValidationContext:
             An ans1crypto.x509.Certificate object
         """
 
-        if cert.signature in self._validate_map:
-            del self._validate_map[cert.signature]
+        if cert.sha256 in self._validate_map:
+            del self._validate_map[cert.sha256]
 
     @property
     def acceptable_ac_targets(self) -> ACTargetDescription | None:

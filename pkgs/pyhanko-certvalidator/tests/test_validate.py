@@ -8,7 +8,7 @@ import pytest
 from asn1crypto import core, crl, keys, ocsp, x509
 from asn1crypto.util import timezone
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 from freezegun import freeze_time
 from pyhanko_certvalidator import PKIXValidationParams
 from pyhanko_certvalidator.authority import Authority, CertTrustAnchor
@@ -291,18 +291,28 @@ def test_multitasking_ocsp():
     validate_path(vc, path)
 
 
-def _impersonate_issuer(
-    issuer: x509.Certificate, attacker_key: ec.EllipticCurvePrivateKey
-) -> x509.Certificate:
-    # Everything copied from the real issuer is public; only the key differs,
-    # so the resulting certificate's signature does not verify.
-    tbs = x509.TbsCertificate.load(issuer['tbs_certificate'].dump())
-    tbs['subject_public_key_info'] = keys.PublicKeyInfo.load(
-        attacker_key.public_key().public_bytes(
+def _public_key_info(
+    key: ec.EllipticCurvePrivateKey | rsa.RSAPrivateKey,
+) -> keys.PublicKeyInfo:
+    return keys.PublicKeyInfo.load(
+        key.public_key().public_bytes(
             serialization.Encoding.DER,
             serialization.PublicFormat.SubjectPublicKeyInfo,
         )
     )
+
+
+def _impersonate_issuer(
+    issuer: x509.Certificate,
+    attacker_key: ec.EllipticCurvePrivateKey | rsa.RSAPrivateKey,
+    serial_number: int | None = None,
+) -> x509.Certificate:
+    # Everything copied from the real issuer is public, so the resulting
+    # certificate's signature does not verify.
+    tbs = x509.TbsCertificate.load(issuer['tbs_certificate'].dump())
+    tbs['subject_public_key_info'] = _public_key_info(attacker_key)
+    if serial_number is not None:
+        tbs['serial_number'] = serial_number
     return x509.Certificate(
         {
             'tbs_certificate': tbs,
@@ -381,6 +391,143 @@ async def test_ocsp_responder_impersonating_issuer_rejected():
     (path,) = await vc.path_builder.async_build_paths(alice)
     with pytest.raises(InsufficientRevinfoError):
         await async_validate_path(vc, path)
+
+
+def _load_freshness_key(name: str) -> rsa.RSAPrivateKey:
+    path = os.path.join(FIXTURES_DIR, 'freshness', 'keys', f'{name}.key.pem')
+    with open(path, 'rb') as inf:
+        key = serialization.load_pem_private_key(inf.read(), password=None)
+    assert isinstance(key, rsa.RSAPrivateKey)
+    return key
+
+
+@dataclass(frozen=True)
+class CRLSpec:
+    issuer: x509.Name
+    this_update: datetime = datetime(2020, 12, 1, tzinfo=timezone.utc)
+    next_update: datetime = datetime(2020, 12, 11, tzinfo=timezone.utc)
+    revoked_serials: tuple[int, ...] = ()
+
+    def sign(
+        self, key: rsa.RSAPrivateKey, *, copied_signature: bytes | None = None
+    ) -> crl.CertificateList:
+        algo = {'algorithm': 'sha256_rsa'}
+        tbs = crl.TbsCertList(
+            {
+                'version': 'v2',
+                'signature': algo,
+                'issuer': self.issuer,
+                'this_update': x509.Time({'utc_time': self.this_update}),
+                'next_update': x509.Time({'utc_time': self.next_update}),
+            }
+        )
+        if self.revoked_serials:
+            tbs['revoked_certificates'] = [
+                {
+                    'user_certificate': serial,
+                    'revocation_date': x509.Time(
+                        {'utc_time': self.this_update}
+                    ),
+                }
+                for serial in self.revoked_serials
+            ]
+        signature = copied_signature or key.sign(
+            tbs.dump(), padding.PKCS1v15(), hashes.SHA256()
+        )
+        return crl.CertificateList.load(
+            crl.CertificateList(
+                {
+                    'tbs_cert_list': tbs,
+                    'signature_algorithm': algo,
+                    'signature': signature,
+                }
+            ).dump()
+        )
+
+
+async def _validate_alice_with_crls(
+    *crls: crl.CertificateList, extra_certs: Iterable[x509.Certificate] = ()
+):
+    certs_dir = os.path.join('freshness', 'certs')
+    root = load_cert_object(certs_dir, 'root.crt')
+    interm = load_cert_object(certs_dir, 'interm.crt')
+    vc = ValidationContext(
+        trust_roots=[root],
+        other_certs=[interm, *extra_certs],
+        crls=[load_crl('freshness', 'root-2020-12-10.crl'), *crls],
+        revinfo_policy=CertRevTrustPolicy(
+            RevocationCheckingPolicy.from_legacy('require')
+        ),
+        moment=datetime(2020, 12, 10, tzinfo=timezone.utc),
+    )
+    path = ValidationPath(
+        trust_anchor=CertTrustAnchor(root),
+        interm=[interm],
+        leaf=load_cert_object(certs_dir, 'alice.crt'),
+    )
+    await async_validate_path(vc, path)
+
+
+@pytest.fixture(scope='module')
+def interm_cert():
+    return load_cert_object('freshness', 'certs', 'interm.crt')
+
+
+@pytest.fixture(scope='module')
+def interm_key():
+    return _load_freshness_key('interm')
+
+
+@pytest.fixture(scope='module')
+def attacker_key():
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+@pytest.mark.asyncio
+async def test_genuine_crl_from_issuer(interm_cert, interm_key):
+    await _validate_alice_with_crls(
+        CRLSpec(interm_cert.subject).sign(interm_key)
+    )
+    with pytest.raises(RevokedError):
+        await _validate_alice_with_crls(
+            CRLSpec(interm_cert.subject, revoked_serials=(0x1001,)).sign(
+                interm_key
+            )
+        )
+
+
+@pytest.mark.asyncio
+async def test_crl_issuer_with_copied_cert_signature_rejected(
+    interm_cert, attacker_key
+):
+    # The serial number has to differ for the certificate registry
+    # to register the impostor alongside the real issuer.
+    fake_issuer = _impersonate_issuer(
+        interm_cert, attacker_key, serial_number=0xDEADBEEF
+    )
+    assert fake_issuer.signature == interm_cert.signature
+    forged_crl = CRLSpec(interm_cert.subject).sign(attacker_key)
+    with pytest.raises(InsufficientRevinfoError):
+        await _validate_alice_with_crls(forged_crl, extra_certs=[fake_issuer])
+
+
+@pytest.mark.asyncio
+async def test_crl_with_copied_crl_signature_rejected(
+    interm_cert, interm_key, attacker_key
+):
+    expired_crl = CRLSpec(
+        interm_cert.subject,
+        this_update=datetime(2020, 9, 22, tzinfo=timezone.utc),
+        next_update=datetime(2020, 10, 2, tzinfo=timezone.utc),
+    ).sign(interm_key)
+    # CRLs are processed in order of decreasing thisUpdate, and the genuine one
+    # has to come first for its issuer to be on record.
+    forged_crl = CRLSpec(
+        interm_cert.subject,
+        this_update=datetime(2020, 9, 21, tzinfo=timezone.utc),
+    ).sign(attacker_key, copied_signature=expired_crl.signature)
+    with pytest.raises(InsufficientRevinfoError):
+        await _validate_alice_with_crls(expired_crl, forged_crl)
 
 
 @dataclass(frozen=True)
@@ -1063,3 +1210,19 @@ async def test_extreme_not_after():
     path = ValidationPath(trust_anchor=anchor, interm=[], leaf=cert)
 
     await async_validate_path(context, path)
+
+
+def test_validation_cache_lookup(interm_cert, attacker_key):
+    root = load_cert_object('freshness', 'certs', 'root.crt')
+    vc = ValidationContext(trust_roots=[root])
+    path = ValidationPath(CertTrustAnchor(root), interm=[], leaf=interm_cert)
+    vc.record_validation(interm_cert, path)
+
+    impostor = _impersonate_issuer(interm_cert, attacker_key)
+    assert vc.check_validation(impostor) is None
+    vc.clear_validation(impostor)
+    assert vc.check_validation(interm_cert) is path
+    vc.clear_validation(interm_cert)
+    assert vc.check_validation(interm_cert) is None
+
+    assert vc.check_validation(root).pkix_len == 0
