@@ -1249,12 +1249,19 @@ def _maybe_read_stream_payload(stream, data, handler):
         # modified by Matthias Valvekens
         skip_over_whitespace(stream, stop_after_eol=True)
         # this is a stream object, not a dictionary
-        length = data[pdf_name("/Length")]
+        length = data.get(pdf_name("/Length"))
         if isinstance(length, IndirectObject):
             t = stream.tell()
             length = handler.get_object(length)
             stream.seek(t)
-        stream_data = stream.read(length)
+        if not isinstance(length, NumberObject) or length < 0:
+            raise PdfReadError(
+                f"Stream /Length must be a non-negative integer, not {length!r}"
+            )
+        try:
+            stream_data = stream.read(length)
+        except OverflowError as ex:
+            raise PdfReadError(f"Stream /Length {length} is too large") from ex
         e = read_non_whitespace(stream)
         ndstream = stream.read(8)
         if (e + ndstream) != b"endstream":

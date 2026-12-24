@@ -252,6 +252,15 @@ def parse_xref_stream(
     # none create one subsection that spans everything.
     idx_pairs = xref_stream.get("/Index", [0, xref_stream.get("/Size")])
     entry_sizes = xref_stream.get("/W")
+    if not (
+        isinstance(entry_sizes, generic.ArrayObject)
+        and len(entry_sizes) >= 3
+        and all(isinstance(w, int) and w >= 0 for w in entry_sizes)
+    ):
+        raise misc.PdfReadError(
+            f"/W in xref stream must be an array of three non-negative "
+            f"integers, not {entry_sizes!r}"
+        )
     stream_data = BytesIO(
         xref_stream.read_data(
             DecodePurpose.XREF_STREAM,
@@ -715,8 +724,16 @@ class XRefBuilder:
         xrefstream = generic.StreamObject.read_from_stream(
             stream, xrefstream_ref
         )
+        if not isinstance(xrefstream, generic.StreamObject):
+            raise misc.PdfReadError(
+                f"Expected an xref stream at {xrefstream_ref}, not a "
+                f"{type(xrefstream).__name__}"
+            )
         xrefstream.container_ref = xrefstream_ref
-        assert xrefstream.raw_get("/Type") == "/XRef"
+        if xrefstream.get("/Type") != "/XRef":
+            raise misc.PdfReadError(
+                f"Object {xrefstream_ref} is not an xref stream"
+            )
         return xrefstream_ref, xrefstream
 
     def _read_xref_stream(self, declared_startxref: int):

@@ -36,6 +36,7 @@ from pyhanko_testing_commons.test_data.samples import (
     MINIMAL,
     MINIMAL_ONE_FIELD,
     MINIMAL_TWO_FIELDS,
+    MINIMAL_XREF,
     PDF_DATA_DIR,
     VECTOR_IMAGE_PDF,
     VECTOR_IMAGE_PDF_DECOMP,
@@ -424,6 +425,51 @@ def test_ascii85_decode():
     # 50 normal groups of 4 * 5 -> 200,
     assert len(encoded) == 257
     assert filters.ASCII85Decode().decode(encoded) == data
+
+
+def _replace_in_xref_stream_dict(old: bytes, new: bytes) -> bytes:
+    # keep the byte offsets intact by padding with whitespace
+    assert len(new) <= len(old)
+    data = MINIMAL_XREF.replace(old, new + b' ' * (len(old) - len(new)), 1)
+    assert data != MINIMAL_XREF
+    return data
+
+
+@pytest.mark.parametrize(
+    'old,new,err',
+    [
+        (b'/Type /XRef', b'', 'not an xref stream'),
+        (b'/Type /XRef', b'/Type /Foo', 'not an xref stream'),
+        (b'/W [ 1 8 2 ]', b'', '/W in xref stream'),
+        (b'/W [ 1 8 2 ]', b'/W [ 1 8 ]', '/W in xref stream'),
+        (b'/W [ 1 8 2 ]', b'/W 3', '/W in xref stream'),
+        (b'/W [ 1 8 2 ]', b'/W [1 -8 2]', '/W in xref stream'),
+        (b'/Length 36', b'', 'Stream /Length'),
+        (b'/Length 36', b'/Length -1', 'Stream /Length'),
+        (b'/Length 36', b'/Length /X', 'Stream /Length'),
+        (
+            b'/Size 7\n/Index [ 0 1 1 6 ]\n/Length 36',
+            b'/Size 7/Length 9999999999999999999',
+            'Stream /Length',
+        ),
+        (
+            b'/Length 36\n>>\nstream\n',
+            b'/Length 36\n>>\n',
+            'Expected an xref stream',
+        ),
+    ],
+)
+@pytest.mark.parametrize('strict', [True, False])
+def test_malformed_xref_stream_dict(old, new, err, strict):
+    data = _replace_in_xref_stream_dict(old, new)
+    with pytest.raises(misc.PdfReadError, match=err):
+        PdfFileReader(BytesIO(data), strict=strict)
+
+
+def test_xref_stream_extra_w_entries():
+    # PDF 1.5 only uses three /W entries, but tolerate trailing extras
+    data = _replace_in_xref_stream_dict(b'/W [ 1 8 2 ]', b'/W [1 8 2 0]')
+    PdfFileReader(BytesIO(data))
 
 
 def test_historical_read():
