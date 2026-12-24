@@ -598,6 +598,43 @@ async def test_crl_from_sibling_cert_rejected(
         await _validate_alice_with_crls(mallory_crl, extra_certs=[mallory])
 
 
+@pytest.mark.asyncio
+async def test_crl_signature_checked_when_issuer_is_being_validated(
+    interm_cert, interm_key, attacker_key
+):
+    # The CA uses a separate key to sign CRLs, so the CRL signer's
+    # certificate is itself in scope for the CRLs that it signs.
+    crl_signer_key = rsa.generate_private_key(
+        public_exponent=65537, key_size=2048
+    )
+    crl_signer = _issue_from_interm(
+        interm_cert,
+        interm_key,
+        subject=interm_cert.subject,
+        subject_key=crl_signer_key,
+    )
+    await _validate_alice_with_crls(
+        CRLSpec(interm_cert.subject).sign(crl_signer_key),
+        extra_certs=[crl_signer],
+    )
+
+    # The expired CRL is processed first, which triggers validation of the
+    # CRL signer's certificate, during which the forged CRL is considered.
+    expired_crl = CRLSpec(
+        interm_cert.subject,
+        this_update=datetime(2020, 9, 22, tzinfo=timezone.utc),
+        next_update=datetime(2020, 10, 2, tzinfo=timezone.utc),
+    ).sign(crl_signer_key)
+    forged_crl = CRLSpec(
+        interm_cert.subject,
+        this_update=datetime(2020, 9, 21, tzinfo=timezone.utc),
+    ).sign(attacker_key)
+    with pytest.raises(InsufficientRevinfoError):
+        await _validate_alice_with_crls(
+            expired_crl, forged_crl, extra_certs=[crl_signer]
+        )
+
+
 @dataclass(frozen=True)
 class OCSPTestCase:
     name: str
