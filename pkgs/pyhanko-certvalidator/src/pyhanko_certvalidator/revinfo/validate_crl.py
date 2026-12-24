@@ -773,11 +773,10 @@ def _get_crl_scope_assuming_authority(
     same_issuer = crl_authority_name == cert_issuer_name
     indirect_match = has_dp_crl_issuer and dp_match and is_indirect
     missing_idp = has_dp_crl_issuer and (not dp_match or not is_indirect)
-    indirect_crl_issuer = crl_issuer.issuer == cert_issuer_name
 
-    if (
-        not same_issuer and not indirect_match and not indirect_crl_issuer
-    ) or missing_idp:
+    # Having been issued by the certificate issuer does not by itself make
+    # the CRL issuer authoritative: any subscriber of the CA meets that bar.
+    if (not same_issuer and not indirect_match) or missing_idp:
         errs.issuer_failures += 1
         return None
 

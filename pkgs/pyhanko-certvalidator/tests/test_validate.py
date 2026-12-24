@@ -407,6 +407,7 @@ class CRLSpec:
     this_update: datetime = datetime(2020, 12, 1, tzinfo=timezone.utc)
     next_update: datetime = datetime(2020, 12, 11, tzinfo=timezone.utc)
     revoked_serials: tuple[int, ...] = ()
+    indirect: bool = False
 
     def sign(
         self, key: rsa.RSAPrivateKey, *, copied_signature: bytes | None = None
@@ -430,6 +431,14 @@ class CRLSpec:
                     ),
                 }
                 for serial in self.revoked_serials
+            ]
+        if self.indirect:
+            tbs['crl_extensions'] = [
+                {
+                    'extn_id': 'issuing_distribution_point',
+                    'critical': True,
+                    'extn_value': {'indirect_crl': True},
+                }
             ]
         signature = copied_signature or key.sign(
             tbs.dump(), padding.PKCS1v15(), hashes.SHA256()
@@ -528,6 +537,65 @@ async def test_crl_with_copied_crl_signature_rejected(
     ).sign(attacker_key, copied_signature=expired_crl.signature)
     with pytest.raises(InsufficientRevinfoError):
         await _validate_alice_with_crls(expired_crl, forged_crl)
+
+
+def _issue_from_interm(
+    interm_cert: x509.Certificate,
+    interm_key: rsa.RSAPrivateKey,
+    subject: x509.Name,
+    subject_key: rsa.RSAPrivateKey,
+) -> x509.Certificate:
+    algo = {'algorithm': 'sha256_rsa'}
+    tbs = x509.TbsCertificate(
+        {
+            'version': 'v3',
+            'serial_number': 0x2001,
+            'signature': algo,
+            'issuer': interm_cert.subject,
+            'validity': interm_cert['tbs_certificate']['validity'],
+            'subject': subject,
+            'subject_public_key_info': _public_key_info(subject_key),
+            'extensions': [
+                {
+                    'extn_id': 'key_usage',
+                    'critical': True,
+                    'extn_value': {'digital_signature', 'crl_sign'},
+                },
+                {
+                    'extn_id': 'authority_key_identifier',
+                    'critical': False,
+                    'extn_value': {
+                        'key_identifier': interm_cert.key_identifier
+                    },
+                },
+            ],
+        }
+    )
+    signature = interm_key.sign(tbs.dump(), padding.PKCS1v15(), hashes.SHA256())
+    return x509.Certificate(
+        {
+            'tbs_certificate': tbs,
+            'signature_algorithm': algo,
+            'signature_value': signature,
+        }
+    )
+
+
+@pytest.mark.asyncio
+async def test_crl_from_sibling_cert_rejected(
+    interm_cert, interm_key, attacker_key
+):
+    # Mallory's certificate is genuine, but nothing in Alice's certificate
+    # designates Mallory as a CRL issuer (RFC 5280, 6.3.3 (b)(1)).
+    mallory = _issue_from_interm(
+        interm_cert,
+        interm_key,
+        subject=x509.Name.build({'common_name': 'Mallory'}),
+        subject_key=attacker_key,
+    )
+    mallory_crl = CRLSpec(mallory.subject, indirect=True).sign(attacker_key)
+    with pytest.raises(InsufficientRevinfoError):
+        await _validate_alice_with_crls(mallory_crl, extra_certs=[mallory])
 
 
 @dataclass(frozen=True)
