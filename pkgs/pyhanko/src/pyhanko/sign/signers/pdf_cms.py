@@ -17,7 +17,6 @@ from asn1crypto import algos, cms, core, keys, x509
 from asn1crypto import pdf as asn1_pdf
 from asn1crypto.algos import SignedDigestAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric.dsa import DSAPrivateKey
 from cryptography.hazmat.primitives.asymmetric.ec import (
     ECDSA,
     EllipticCurvePrivateKey,
@@ -1210,6 +1209,13 @@ class SimpleSigner(Signer):
             assert isinstance(priv_key, EllipticCurvePrivateKey)
             return priv_key.sign(data, signature_algorithm=ECDSA(hash_algo))
         elif mechanism == 'dsa':
+            # Imported lazily: importing DSAPrivateKey at module level
+            # emits a deprecation warning on cryptography versions that
+            # deprecate DSA, even when DSA is never used.
+            from cryptography.hazmat.primitives.asymmetric.dsa import (
+                DSAPrivateKey,
+            )
+
             hash_algo = get_pyca_cryptography_hash(digest_algorithm)
             assert isinstance(priv_key, DSAPrivateKey)
             return priv_key.sign(data, hash_algo)
