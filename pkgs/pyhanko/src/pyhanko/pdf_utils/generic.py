@@ -709,9 +709,10 @@ class FloatObject(decimal.Decimal, PdfObject):
 
     def __repr__(self):
         if self == self.to_integral():
-            return str(self.quantize(decimal.Decimal(1)))
+            return str(int(self))
         else:
-            return str(self)
+            # str() uses an exponent for small values, which PDF doesn't allow
+            return format(self, 'f')
 
     def as_numeric(self):
         """
