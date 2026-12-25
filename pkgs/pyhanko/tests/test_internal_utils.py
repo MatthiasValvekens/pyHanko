@@ -1024,6 +1024,40 @@ def test_pdf_num_precision():
 
 
 @pytest.mark.parametrize(
+    'value, expected',
+    [
+        ('0.0000001', b'0.0000001'),
+        ('-0.00000012', b'-0.00000012'),
+        (1e-7, b'0.0000001'),
+        ('1.50', b'1.50'),
+        ('0.0000000', b'0'),
+        (1e30, b'1' + b'0' * 30),
+        (
+            '-123456789012345678901234567890.0',
+            b'-123456789012345678901234567890',
+        ),
+    ],
+)
+def test_pdf_float_without_exponent(value, expected):
+    float_obj = generic.FloatObject(value)
+    out = BytesIO()
+    float_obj.write_to_stream(out)
+    assert out.getvalue() == expected
+    out.seek(0)
+    assert generic.NumberObject.read_from_stream(out) == float_obj
+
+
+def test_copy_file_with_small_float():
+    r = PdfFileReader(BytesIO(MINIMAL))
+    w = writer.copy_into_new_writer(r)
+    w.root['/Test'] = generic.ArrayObject([generic.FloatObject('0.0000001')])
+    out = BytesIO()
+    w.write(out)
+    r = PdfFileReader(out)
+    assert r.root['/Test'][0] == generic.FloatObject('0.0000001')
+
+
+@pytest.mark.parametrize(
     'arr_str', [b'[1 1 1]', b'[1 1 1\x00\x00\x00]', b'[1\x00\x001 1 ]']
 )
 def test_array_null_bytes(arr_str):
