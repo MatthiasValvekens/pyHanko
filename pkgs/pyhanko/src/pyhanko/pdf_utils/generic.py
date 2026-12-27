@@ -1212,7 +1212,7 @@ class NameObject(str, PdfObject):
                 or not (0x21 <= cur_byte <= 0x7E)
                 or not is_regular_character(cur_byte)
             ):
-                stream.write(f'#{cur_byte:X}'.encode('ascii'))
+                stream.write(f'#{cur_byte:02X}'.encode('ascii'))
             else:
                 # no convenient syntax for writing a single byte...
                 as_bytes = bytes((cur_byte,))

@@ -1541,12 +1541,27 @@ def test_name_decode_failure(name_bytes, expected_error):
         ('/application/pdf', b'/application#2Fpdf'),
         ('/Lime Green', b'/Lime#20Green'),
         ('/The_Key_of_F#_Minor', b'/The_Key_of_F#23_Minor'),
+        # bytes below 0x10 still need two hex digits
+        ('/line\nbreak', b'/line#0Abreak'),
+        ('/tab\tbed', b'/tab#09bed'),
+        ('/nul\x00', b'/nul#00'),
+        ('/ctrl\x01a', b'/ctrl#01a'),
     ],
 )
 def test_name_encode(name_str, expected_bytes):
     out = BytesIO()
     pdf_name(name_str).write_to_stream(out)
     assert out.getvalue() == expected_bytes
+
+
+@pytest.mark.parametrize(
+    'name_str', ['/line\nbreak', '/tab\tbed', '/nul\x00', '/ctrl\x01a', '/a\r']
+)
+def test_name_encode_roundtrip(name_str):
+    out = BytesIO()
+    pdf_name(name_str).write_to_stream(out)
+    out.seek(0)
+    assert generic.NameObject.read_from_stream(out) == name_str
 
 
 def test_name_encode_fail():
