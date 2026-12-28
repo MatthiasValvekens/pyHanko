@@ -238,12 +238,24 @@ class DSSCompareRule(WhitelistRule):
 
 def is_annot_visible(annot_dict):
     try:
-        x1, y1, x2, y2 = annot_dict['/Rect']
-        area = abs(x1 - x2) * abs(y1 - y2)
-    except (TypeError, ValueError, KeyError):
-        area = 0
+        rect = annot_dict['/Rect']
+    except (KeyError, TypeError):
+        # no /Rect, or not a dictionary to begin with
+        return False
+    if not isinstance(rect, generic.ArrayObject):
+        return False
 
-    return bool(area)
+    try:
+        # the coordinates may be indirect objects
+        x1, y1, x2, y2 = (
+            v.get_object() if isinstance(v, generic.IndirectObject) else v
+            for v in rect
+        )
+        return bool(abs(x1 - x2) * abs(y1 - y2))
+    except (TypeError, ValueError):
+        # Viewers disagree on malformed rectangles, and some of them do draw
+        # such an annotation, so we can't assume that it is invisible.
+        return True
 
 
 def is_field_visible(field_dict):

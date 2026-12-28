@@ -2171,6 +2171,136 @@ def test_is_field_visible():
     )
 
 
+@pytest.mark.parametrize(
+    'coords',
+    [
+        [],
+        [0, 0, 612],
+        [0, 0, 612, 792, 0],
+        [generic.NullObject(), 0, 612, 792],
+        [0, 0, generic.NameObject('/Foo'), 792],
+    ],
+)
+def test_annot_with_malformed_rect_is_visible(coords):
+    from pyhanko.sign.diff_analysis.rules.form_field_rules import (
+        is_annot_visible,
+        is_field_visible,
+    )
+
+    annot = generic.DictionaryObject(
+        {pdf_name('/Rect'): generic.ArrayObject(coords)}
+    )
+    assert is_annot_visible(annot)
+    assert is_field_visible({'/Kids': [annot]})
+
+
+def test_null_widget_is_invisible():
+    from pyhanko.sign.diff_analysis.rules.form_field_rules import (
+        is_field_visible,
+    )
+
+    assert not is_field_visible({'/Kids': [generic.NullObject()]})
+
+
+def _add_sig_field_after_certification(make_rect, in_kid=False):
+    w = IncrementalPdfFileWriter(BytesIO(MINIMAL_ONE_FIELD))
+    signed_number = w.add_object(generic.NumberObject(792))
+    out = signers.sign_pdf(
+        w,
+        signers.PdfSignatureMetadata(
+            field_name='Sig1',
+            certify=True,
+            docmdp_permissions=fields.MDPPerm.FILL_FORMS,
+        ),
+        signer=FROM_CA,
+    )
+
+    w = IncrementalPdfFileWriter(out)
+    fields.append_signature_field(
+        w, fields.SigFieldSpec('SigNew', box=(10, 74, 140, 134))
+    )
+    field = w.root['/AcroForm']['/Fields'][1].get_object()
+    appearance = RawContent(
+        box=BoxConstraints(height=792, width=612), data=b'q Q'
+    ).as_form_xobject()
+    field['/AP'] = generic.DictionaryObject(
+        {pdf_name('/N'): w.add_object(appearance)}
+    )
+    rect = make_rect(
+        w,
+        generic.IndirectObject(
+            signed_number.idnum, signed_number.generation, w
+        ),
+        appearance,
+    )
+    if in_kid:
+        widget = generic.DictionaryObject(
+            {pdf_name('/Rect'): generic.ArrayObject(rect)}
+        )
+        widget_ref = w.add_object(widget)
+        del field['/Rect']
+        field['/Kids'] = generic.ArrayObject([widget_ref])
+        # register the widget on the page instead of the field
+        page = w.root['/Pages']['/Kids'][0].get_object()
+        annots = page['/Annots']
+        annots[-1] = widget_ref
+        w.update_container(annots)
+    else:
+        field['/Rect'] = generic.ArrayObject(rect)
+    w.write_in_place()
+
+    s = PdfFileReader(out).embedded_signatures[0]
+    s.compute_integrity_info(DEFAULT_DIFF_POLICY)
+    return s.diff_result
+
+
+def _numbers(*values):
+    return [generic.NumberObject(v) for v in values]
+
+
+def _rect_with_signed_number(_writer, signed_number, _appearance):
+    return [*_numbers(0, 0, 612), signed_number]
+
+
+def _rect_with_number_from_appearance(writer, _signed_number, appearance):
+    # referring to the number from the appearance stream gets it approved
+    number = writer.add_object(generic.NumberObject(792))
+    appearance[pdf_name('/PadX')] = number
+    return [*_numbers(0, 0, 612), number]
+
+
+def _rect_with_null(*_):
+    return [generic.NullObject(), *_numbers(0, 612, 792)]
+
+
+@freeze_time('2020-11-01')
+@pytest.mark.parametrize('in_kid', [False, True])
+@pytest.mark.parametrize(
+    'make_rect',
+    [
+        lambda *_: _numbers(0, 0, 612, 792),
+        _rect_with_signed_number,
+        _rect_with_number_from_appearance,
+        _rect_with_null,
+    ],
+    ids=['direct', 'signed_number', 'number_from_appearance', 'null'],
+)
+def test_certified_reject_new_visible_sig_field(make_rect, in_kid):
+    diff_result = _add_sig_field_after_certification(make_rect, in_kid)
+    assert isinstance(diff_result, SuspiciousModification)
+    assert 'only allowed after an approval signature' in str(diff_result)
+
+
+@freeze_time('2020-11-01')
+@pytest.mark.parametrize('in_kid', [False, True])
+def test_certified_accept_new_zero_area_sig_field(in_kid):
+    diff_result = _add_sig_field_after_certification(
+        lambda *_: _numbers(0, 0, 0, 0), in_kid
+    )
+    assert not isinstance(diff_result, SuspiciousModification)
+    assert diff_result.modification_level == ModificationLevel.FORM_FILLING
+
+
 @freeze_time('2020-11-01')
 def test_form_field_ap_null():
     w = IncrementalPdfFileWriter(BytesIO(MINIMAL_TWO_FIELDS))
