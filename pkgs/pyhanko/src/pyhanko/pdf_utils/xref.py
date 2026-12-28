@@ -134,9 +134,13 @@ def _xref_parse_decimal(raw: bytes, context: str) -> int:
 _XREF_TABLE_ENTRY = re.compile(rb'\d{10} \d{5} [nf](?: \r| \n|\r\n)')
 _XREF_SUBSECTION_HEADER = re.compile(rb'(\d+) +(\d+) *(?:\r\n|\r|\n)')
 _XREF_SUBSECTION_HEADER_WINDOW = 64
+# 'xref' and the character after it
+_XREF_KEYWORD_LENGTH = 5
 
 
-def _read_xref_subsection_header(stream, strict: bool) -> tuple[int, int]:
+def _read_xref_subsection_header(
+    stream, strict: bool, settings: ParserSettings
+) -> tuple[int, int]:
     if strict:
         # Don't allow comments or line endings in unexpected places: other
         # software might not agree with us on where the first entry starts.
@@ -151,9 +155,9 @@ def _read_xref_subsection_header(stream, strict: bool) -> tuple[int, int]:
         stream.seek(pos + m.end())
         return int(m[1]), int(m[2])
     first = generic.NumberObject.read_from_stream(stream)
-    misc.read_non_whitespace(stream, seek_back=True)
+    misc.read_non_whitespace(stream, seek_back=True, settings=settings)
     size = generic.NumberObject.read_from_stream(stream)
-    misc.read_non_whitespace(stream, seek_back=True)
+    misc.read_non_whitespace(stream, seek_back=True, settings=settings)
     return first, size
 
 
@@ -188,13 +192,20 @@ def _read_xref_table_line(stream, strict: bool) -> bytes:
 
 
 def _parse_xref_table_line(
-    line: bytes, idnum: int, strict: bool
+    line: bytes, idnum: int, strict: bool, settings: ParserSettings
 ) -> XRefEntry | None:
     offset, generation, marker = line[:18].split(b" ", maxsplit=2)
     if not strict and len(marker) > 1:
         # split on whitespace runs, not single spaces: some malformed PDFs
         # space-pad the offset/generation instead of zero-padding them
         offset, generation, marker = line[:18].split(maxsplit=2)
+    if settings.exact_extents and not (
+        offset.isdigit() and marker in (b'n', b'f')
+    ):
+        # otherwise, the "entry" could also be something else entirely
+        raise misc.PdfReadError(
+            f"Malformed xref table entry for object {idnum}: {line!r}"
+        )
     if marker == b'n':
         return XRefEntry(
             xref_type=XRefType.STANDARD,
@@ -221,15 +232,17 @@ def _parse_xref_table_line(
     return None
 
 
-def _skip_to_xref_subsection(stream, strict: bool):
+def _skip_to_xref_subsection(stream, strict: bool, settings: ParserSettings):
     if strict:
         # comments are not allowed in xref tables
         misc.skip_over_whitespace(stream)
     else:
-        misc.read_non_whitespace(stream, seek_back=True)
+        misc.read_non_whitespace(stream, seek_back=True, settings=settings)
 
 
-def parse_xref_table(stream, strict: bool) -> Iterator[XRefEntry]:
+def parse_xref_table(
+    stream, strict: bool, settings: ParserSettings = DEFAULT_PARSER_SETTINGS
+) -> Iterator[XRefEntry]:
     """
     Parse a single cross-reference table and yield its entries one by one.
 
@@ -239,16 +252,18 @@ def parse_xref_table(stream, strict: bool) -> Iterator[XRefEntry]:
         A file-like object pointed to the start of the cross-reference table.
     :param strict:
         Indicates whether parsing in strict mode.
+    :param settings:
+        Further parser settings.
     :return:
         A generator object yielding :class:`.XRefEntry` objects.
     """
 
-    _skip_to_xref_subsection(stream, strict)
+    _skip_to_xref_subsection(stream, strict, settings)
     # Unlike in xref streams, subsections in a table are not required to be
     # sorted, so we have to track object numbers to enforce non-overlap.
     seen = set()
     while True:
-        num, size = _read_xref_subsection_header(stream, strict)
+        num, size = _read_xref_subsection_header(stream, strict, settings)
         for cnt in range(size):
             if num in seen:
                 raise misc.PdfReadError(
@@ -257,7 +272,7 @@ def parse_xref_table(stream, strict: bool) -> Iterator[XRefEntry]:
                 )
             seen.add(num)
             line = _read_xref_table_line(stream, strict)
-            entry = _parse_xref_table_line(line, num, strict)
+            entry = _parse_xref_table_line(line, num, strict, settings)
             # If we compensated for entries with a different length, we'd read
             # a different table than software that relies on the fixed length.
             if strict and not _XREF_TABLE_ENTRY.fullmatch(line):
@@ -267,12 +282,11 @@ def parse_xref_table(stream, strict: bool) -> Iterator[XRefEntry]:
             if entry is not None:
                 yield entry
             num += 1
-        _skip_to_xref_subsection(stream, strict)
+        _skip_to_xref_subsection(stream, strict, settings)
         trailertag = stream.read(7)
         if trailertag == b"trailer":
             # we're done, finish by reading to the first non-whitespace char
-            misc.read_non_whitespace(stream)
-            stream.seek(-1, os.SEEK_CUR)
+            misc.read_non_whitespace(stream, seek_back=True, settings=settings)
             return
         else:
             # more xrefs!
@@ -429,6 +443,16 @@ class XRefSectionMetaInfo:
     Reference to the relevant xref stream, if applicable.
     """
 
+    extent: tuple[int, int] | None = None
+    """
+    Start and end of the entire cross-reference section. For a table, this
+    includes the ``xref`` keyword and the trailer dictionary. For a stream,
+    it includes the object header, but not the ``endobj`` keyword.
+    The ``startxref`` pointer is never included.
+
+    This is internal API.
+    """
+
 
 class XRefSectionData:
     """
@@ -445,6 +469,8 @@ class XRefSectionData:
         self.explicit_refs_in_revision: set[tuple[int, int]] = set()
         self.obj_streams_used: set[int] = set()
         self.hybrid: XRefSection | None = None
+        # In-use entries that are not acted upon when resolving references
+        self.ignored_in_use: list[XRefEntry] = []
 
     def try_resolve(
         self, ref: generic.Reference | generic.IndirectObject
@@ -497,6 +523,9 @@ class XRefSectionData:
             idnum = xref_entry.idnum
             generation = xref_entry.generation
             highest_id = max(idnum, highest_id)
+            ignored = generation > 0xFFFF or idnum == 0
+            if ignored and xref_entry.xref_type != XRefType.FREE:
+                self.ignored_in_use.append(xref_entry)
             if generation > 0xFFFF:
                 if strict:
                     raise PdfStrictReadError(
@@ -800,6 +829,7 @@ class XRefBuilder:
             start_location=start_location,
             end_location=stream.tell(),
             stream_ref=xrefstream_ref,
+            extent=(start_location, stream.tell()),
         )
         self.sections.append(XRefSection(xref_meta_info, xref_section_data))
 
@@ -821,6 +851,7 @@ class XRefBuilder:
             settings=self.settings,
         )
         assert isinstance(new_trailer, generic.DictionaryObject)
+        trailer_end = stream.tell()
         declared_size = int(new_trailer.raw_get('/Size'))
 
         if self.strict and highest >= declared_size:
@@ -853,6 +884,7 @@ class XRefBuilder:
                 start_location=hybrid_xref_stm_loc,
                 end_location=stream.tell(),
                 stream_ref=stream_ref,
+                extent=(hybrid_xref_stm_loc, stream.tell()),
             )
             xref_section_data.process_hybrid_entries(
                 parse_xref_stream(xrefstream),
@@ -872,6 +904,7 @@ class XRefBuilder:
             start_location=xref_start,
             end_location=xref_end,
             stream_ref=stream_ref,
+            extent=(xref_start - _XREF_KEYWORD_LENGTH, trailer_end),
         )
         self.sections.append(XRefSection(xref_meta_info, xref_section_data))
 

@@ -2994,6 +2994,8 @@ def test_sign_with_hybrid_sneaky_edit():
             DEFAULT_DIFF_POLICY.form_rule,
             ignore_orphaned_objects=False,
             ignore_identical_objects=False,
+            # the bogus location would be rejected before the rules get to run
+            reject_uncovered_data=False,
         ),
     )
     assert status.modification_level == ModificationLevel.OTHER

@@ -35,6 +35,7 @@ from .rules_api import (
     QualifiedWhitelistRule,
     ReferenceUpdate,
 )
+from .update_coverage import check_update_coverage
 
 logger = logging.getLogger(__name__)
 
@@ -174,6 +175,35 @@ class StandardDiffPolicy(DiffPolicy):
     :param ignore_orphaned_objects:
         Some PDF writers overwrite objects with identical copies.
         Pointless and annoying, but also more or less harmless.
+    :param reject_uncovered_data:
+        Reject files where not all data after the signed revision is accounted
+        for by the cross-reference sections of the updates. Default is ``True``.
+
+        This requires all of the following.
+
+        * All cross-reference entries for objects that are in use point to the
+          object that they claim to point to.
+        * All bytes are part of an object listed by the update that they belong
+          to, or part of a cross-reference section. The only exceptions are
+          whitespace and ``%%EOF`` markers. Other comments are not allowed,
+          neither between objects nor inside them.
+        * It is unambiguous where each of those objects ends.
+        * All objects in newly added object streams are listed as such.
+
+        .. warning::
+            All other checks only consider objects that are listed in
+            a cross-reference section. Other PDF software may search the file
+            for objects if the cross-reference data is damaged. If this setting
+            is ``False``, an attacker can exploit that to change what is
+            displayed without invalidating the signature, by appending objects
+            that are not listed.
+
+        .. note::
+            This is a property of the file, not of a pair of revisions.
+            Hence, the check is part of :meth:`review_file`, and is not
+            performed when calling :meth:`apply` directly.
+
+        .. versionadded:: 0.38.3
     """
 
     def __init__(
@@ -183,12 +213,14 @@ class StandardDiffPolicy(DiffPolicy):
         reject_object_freeing=True,
         ignore_orphaned_objects=True,
         ignore_identical_objects=True,
+        reject_uncovered_data=True,
     ):
         self.global_rules = global_rules
         self.form_rule = form_rule
         self.reject_object_freeing = reject_object_freeing
         self.ignore_orphaned_objects = ignore_orphaned_objects
         self.ignore_identical_objects = ignore_identical_objects
+        self.reject_uncovered_data = reject_uncovered_data
 
     def apply(
         self,
@@ -405,6 +437,9 @@ class StandardDiffPolicy(DiffPolicy):
         Implementation of :meth:`.DiffPolicy.review_file` that reviews
         each intermediate revision between the base revision and the current one
         individually.
+
+        Unless ``reject_uncovered_data`` is ``False``, this also verifies that
+        all data after the base revision is accounted for.
         """
 
         changed_form_fields = set()
@@ -417,6 +452,16 @@ class StandardDiffPolicy(DiffPolicy):
         else:
             base_rev_resolver = base_revision
             base_revision_no = base_rev_resolver.revision
+
+        if self.reject_uncovered_data:
+            try:
+                check_update_coverage(reader, base_rev_resolver)
+            except SuspiciousModification as e:
+                logger.warning(
+                    f'Unaccounted data after revision {base_revision_no}',
+                    exc_info=e,
+                )
+                return e
 
         # Note: there's a pragmatic reason why we iterate over all revisions
         # instead of just asking for all updated objects between the signed

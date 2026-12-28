@@ -17,7 +17,7 @@ from collections import defaultdict
 from collections.abc import Generator, Iterable
 from dataclasses import dataclass
 from io import BytesIO
-from typing import BinaryIO
+from typing import TYPE_CHECKING, BinaryIO
 
 from . import generic, misc
 from .crypt import (
@@ -47,6 +47,9 @@ from .xref import (
     parse_object_stream_header,
     read_object_header,
 )
+
+if TYPE_CHECKING:
+    from ..sign.diff_analysis.update_coverage import CoveredUpdate
 
 logger = logging.getLogger(__name__)
 
@@ -222,6 +225,9 @@ class PdfFileReader(PdfHandler):
         self._header_version = None
         self._input_version = None
         self._historical_resolver_cache: dict[int, HistoricalResolver] = {}
+        # Updates that are known not to contain any data that isn't accounted
+        # for. Managed by the difference analysis.
+        self._update_coverage_cache: dict[int, CoveredUpdate] = {}
         self.stream = stream
         # first, read the header & PDF version number
         # (version number can be overridden in the document catalog later)
