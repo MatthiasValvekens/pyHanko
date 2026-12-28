@@ -27,6 +27,7 @@ from pyhanko.sign import PdfTimeStamper, fields, signers
 from pyhanko.sign.diff_analysis import (
     DEFAULT_DIFF_POLICY,
     NO_CHANGES_DIFF_POLICY,
+    DiffResult,
     DocInfoRule,
     ModificationLevel,
     QualifiedWhitelistRule,
@@ -3601,3 +3602,149 @@ def test_literal_contents_with_consistent_geometry():
     status = validate_pdf_signature(emb, simple_v_context())
     assert status.intact and status.valid
     assert status.coverage == SignatureCoverageLevel.UNCLEAR
+
+
+def _tagged_pdf(variant: str) -> BytesIO:
+    w = PdfFileWriter()
+    page_ref = w.insert_page(
+        generic.DictionaryObject(
+            {
+                pdf_name('/Type'): pdf_name('/Page'),
+                pdf_name('/MediaBox'): generic.ArrayObject(
+                    [
+                        generic.NumberObject(0),
+                        generic.NumberObject(0),
+                        generic.NumberObject(200),
+                        generic.NumberObject(200),
+                    ]
+                ),
+                pdf_name('/Resources'): generic.DictionaryObject(),
+            }
+        )
+    )
+    page = page_ref.get_object()
+    fields.append_signature_field(
+        w, fields.SigFieldSpec('SigA', box=(10, 10, 90, 50))
+    )
+    fields.append_signature_field(
+        w, fields.SigFieldSpec('SigB', box=(110, 10, 190, 50))
+    )
+    widgets = list(page['/Annots'])
+    root_k = generic.ArrayObject()
+    nums = generic.ArrayObject()
+    doc_elem = generic.DictionaryObject(
+        {
+            pdf_name('/Type'): pdf_name('/StructElem'),
+            pdf_name('/S'): pdf_name('/Document'),
+        }
+    )
+    doc_ref = w.add_object(doc_elem)
+    for i, widget_ref in enumerate(widgets):
+        objr = generic.DictionaryObject(
+            {
+                pdf_name('/Type'): pdf_name('/OBJR'),
+                pdf_name('/Obj'): widget_ref,
+                pdf_name('/Pg'): page_ref,
+            }
+        )
+        if variant == 'direct':
+            kids = objr
+        elif variant == 'array':
+            kids = generic.ArrayObject([objr])
+        elif variant == 'array-second':
+            kids = generic.ArrayObject([generic.NumberObject(0), objr])
+        elif variant == 'indirect':
+            kids = generic.ArrayObject([w.add_object(objr)])
+        elif variant == 'indirect-array':
+            kids = w.add_object(generic.ArrayObject([objr]))
+        elif variant == 'nested-array':
+            # Structure elements do not contain nested arrays of children.
+            kids = generic.ArrayObject([generic.ArrayObject([objr])])
+        elif variant == 'other-key':
+            kids = generic.ArrayObject([generic.NumberObject(0)])
+        else:
+            raise ValueError(variant)
+        elem = generic.DictionaryObject(
+            {
+                pdf_name('/Type'): pdf_name('/StructElem'),
+                pdf_name('/S'): pdf_name('/Form'),
+                pdf_name('/P'): doc_ref,
+                pdf_name('/Pg'): page_ref,
+                pdf_name('/K'): kids,
+            }
+        )
+        if variant == 'other-key':
+            elem[pdf_name('/Private')] = generic.ArrayObject([objr])
+        elem_ref = w.add_object(elem)
+        root_k.append(elem_ref)
+        nums.extend([generic.NumberObject(i), elem_ref])
+        widget_ref.get_object()['/StructParent'] = generic.NumberObject(i)
+    doc_elem['/K'] = root_k
+    parent_tree = w.add_object(
+        generic.DictionaryObject({pdf_name('/Nums'): nums})
+    )
+    st_root = w.add_object(
+        generic.DictionaryObject(
+            {
+                pdf_name('/Type'): pdf_name('/StructTreeRoot'),
+                pdf_name('/K'): doc_ref,
+                pdf_name('/ParentTree'): parent_tree,
+                pdf_name('/ParentTreeNextKey'): generic.NumberObject(
+                    len(widgets)
+                ),
+            }
+        )
+    )
+    doc_elem['/P'] = st_root
+    w.root['/StructTreeRoot'] = st_root
+    w.root['/MarkInfo'] = generic.DictionaryObject(
+        {pdf_name('/Marked'): generic.BooleanObject(True)}
+    )
+    page['/StructParents'] = generic.NumberObject(0)
+    buf = BytesIO()
+    w.write(buf)
+    return buf
+
+
+def _sign_both(buf: BytesIO) -> PdfFileReader:
+    for field_name in ('SigA', 'SigB'):
+        buf.seek(0)
+        w = IncrementalPdfFileWriter(buf)
+        out = BytesIO()
+        signers.sign_pdf(
+            w,
+            signers.PdfSignatureMetadata(field_name=field_name),
+            signer=FROM_CA,
+            output=out,
+        )
+        buf = out
+    return PdfFileReader(BytesIO(buf.getvalue()))
+
+
+@freeze_time('2020-11-01')
+@pytest.mark.parametrize(
+    'variant', ['direct', 'array', 'array-second', 'indirect', 'indirect-array']
+)
+def test_tagged_form_field_object_references(variant):
+    r = _sign_both(_tagged_pdf(variant))
+    first, second = r.embedded_signatures
+    status = validate_pdf_signature(first, simple_v_context())
+    assert status.intact and status.valid
+    assert isinstance(first.diff_result, DiffResult), first.diff_result
+    assert status.modification_level == ModificationLevel.FORM_FILLING
+    assert first.diff_result.changed_form_fields == {'SigB'}
+
+    status = validate_pdf_signature(second, simple_v_context())
+    assert status.intact and status.valid
+    assert status.modification_level == ModificationLevel.NONE
+
+
+@freeze_time('2020-11-01')
+@pytest.mark.parametrize('variant', ['nested-array', 'other-key'])
+def test_tagged_form_field_unrelated_references(variant):
+    r = _sign_both(_tagged_pdf(variant))
+    first = r.embedded_signatures[0]
+    status = validate_pdf_signature(first, simple_v_context())
+    assert status.intact and status.valid
+    assert isinstance(first.diff_result, SuspiciousModification)
+    assert status.modification_level == ModificationLevel.OTHER

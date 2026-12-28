@@ -160,7 +160,7 @@ class FieldComparisonSpec:
         if '/StructTreeRoot' not in old.root:
             return None
 
-        # check if the path ends in Form.K.Obj and
+        # check if the path ends in Form.K.Obj or Form.K[i].Obj and
         # starts with Root.StructTreeRoot.K
         for pdf_path in old._get_usages_of_ref(old_field_ref):
             # Root.StructTreeRoot.K is three, and K.Obj at the end is
@@ -168,6 +168,9 @@ class FieldComparisonSpec:
             if '/StructTreeRoot' in pdf_path and len(pdf_path) >= 5:
                 root, struct_tree_root, k1 = pdf_path.path[:3]
                 k2, obj = pdf_path.path[-2:]
+                # /K may be a single child or an array of children
+                if isinstance(k2, int):
+                    k2 = pdf_path.path[-3]
                 if (
                     k1 == k2 == '/K'
                     and obj == '/Obj'
