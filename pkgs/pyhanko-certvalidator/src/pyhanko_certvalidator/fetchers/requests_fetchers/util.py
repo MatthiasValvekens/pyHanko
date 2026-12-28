@@ -18,8 +18,12 @@ class RequestsFetcherMixin:
         per_request_timeout=10,
         *,
         budget: FetchBudget | None = None,
+        proxy: str | None = None,
     ):
         self._budget = budget
+        self._proxies = (
+            None if proxy is None else {'http': proxy, 'https': proxy}
+        )
         self.user_agent = user_agent or DEFAULT_USER_AGENT
         self.per_request_timeout = per_request_timeout
         self.__results: dict[Any, Any] = {}
@@ -58,7 +62,10 @@ class RequestsFetcherMixin:
                 'User-Agent': self.user_agent,
             }
             response = requests.get(
-                url=url, timeout=self.per_request_timeout, headers=headers
+                url=url,
+                timeout=self.per_request_timeout,
+                headers=headers,
+                proxies=self._proxies,
             )
             if response.status_code != 200:
                 raise requests.RequestException(
@@ -82,6 +89,7 @@ class RequestsFetcherMixin:
                 timeout=self.per_request_timeout,
                 headers=headers,
                 data=data,
+                proxies=self._proxies,
             )
             if response.status_code != 200:
                 raise requests.RequestException(

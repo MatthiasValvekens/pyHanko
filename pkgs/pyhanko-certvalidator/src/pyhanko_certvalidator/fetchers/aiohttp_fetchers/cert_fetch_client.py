@@ -32,9 +32,14 @@ class AIOHttpCertificateFetcher(CertificateFetcher, AIOHttpMixin):
         permit_pem=True,
         *,
         budget: FetchBudget | None = None,
+        proxy: str | None = None,
     ):
         super().__init__(
-            session, user_agent, per_request_timeout, budget=budget
+            session,
+            user_agent,
+            per_request_timeout,
+            budget=budget,
+            proxy=proxy,
         )
         self.permit_pem = permit_pem
 
@@ -64,6 +69,7 @@ class AIOHttpCertificateFetcher(CertificateFetcher, AIOHttpMixin):
                     user_agent=self.user_agent,
                     session=self.get_session(),
                     url_origin_type=url_origin_type,
+                    proxy=self._proxy,
                 )
             except (ValueError, aiohttp.ClientError) as e:
                 msg = f"Failed to fetch certificate(s) from url {url}."
@@ -108,6 +114,7 @@ async def _grab_certs(
     session: aiohttp.ClientSession,
     url_origin_type,
     timeout,
+    proxy,
     permit_pem=True,
 ):
     """
@@ -135,7 +142,11 @@ async def _grab_certs(
     headers = {'Accept': ','.join(acceptable_cts), 'User-Agent': user_agent}
     cl_timeout = aiohttp.ClientTimeout(timeout)
     async with session.get(
-        url=url, headers=headers, timeout=cl_timeout, raise_for_status=True
+        url=url,
+        headers=headers,
+        timeout=cl_timeout,
+        raise_for_status=True,
+        proxy=proxy,
     ) as response:
         response_data = await response.read()
         try:

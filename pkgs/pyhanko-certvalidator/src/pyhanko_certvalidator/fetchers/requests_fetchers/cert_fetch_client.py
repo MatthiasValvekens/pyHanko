@@ -36,8 +36,11 @@ class RequestsCertificateFetcher(CertificateFetcher, RequestsFetcherMixin):
         permit_pem=True,
         *,
         budget: FetchBudget | None = None,
+        proxy: str | None = None,
     ):
-        super().__init__(user_agent, per_request_timeout, budget=budget)
+        super().__init__(
+            user_agent, per_request_timeout, budget=budget, proxy=proxy
+        )
         self.permit_pem = permit_pem
 
     async def fetch_certs(self, url, url_origin_type):

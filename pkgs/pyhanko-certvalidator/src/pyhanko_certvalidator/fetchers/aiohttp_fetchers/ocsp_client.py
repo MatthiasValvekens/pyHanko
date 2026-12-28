@@ -30,9 +30,14 @@ class AIOHttpOCSPFetcher(OCSPFetcher, AIOHttpMixin):
         request_nonces=True,
         *,
         budget: FetchBudget | None = None,
+        proxy: str | None = None,
     ):
         super().__init__(
-            session, user_agent, per_request_timeout, budget=budget
+            session,
+            user_agent,
+            per_request_timeout,
+            budget=budget,
+            proxy=proxy,
         )
         if certid_hash_algo not in ('sha1', 'sha256'):
             raise ValueError(
@@ -96,6 +101,7 @@ class AIOHttpOCSPFetcher(OCSPFetcher, AIOHttpMixin):
                 user_agent=self.user_agent,
                 session=session,
                 timeout=self.per_request_timeout,
+                proxy=self._proxy,
             )
 
         return await ocsp_job_get_earliest(
@@ -123,6 +129,7 @@ async def _grab_ocsp(
     user_agent,
     session: aiohttp.ClientSession,
     timeout,
+    proxy,
 ):
     try:
         logger.info(f"Requesting OCSP response from {ocsp_url}...")
@@ -138,6 +145,7 @@ async def _grab_ocsp(
             data=ocsp_request.dump(),
             raise_for_status=True,
             timeout=cl_timeout,
+            proxy=proxy,
         ) as response:
             response_data = await response.read()
         return process_ocsp_response_data(

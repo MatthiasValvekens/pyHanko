@@ -27,9 +27,14 @@ class AIOHttpCRLFetcher(CRLFetcher, AIOHttpMixin):
         per_request_timeout=10,
         *,
         budget: FetchBudget | None = None,
+        proxy: str | None = None,
     ):
         super().__init__(
-            session, user_agent, per_request_timeout, budget=budget
+            session,
+            user_agent,
+            per_request_timeout,
+            budget=budget,
+            proxy=proxy,
         )
         self._by_cert: dict[bytes, list[crl.CertificateList]] = {}
 
@@ -87,6 +92,7 @@ class AIOHttpCRLFetcher(CRLFetcher, AIOHttpMixin):
                 user_agent=self.user_agent,
                 session=self.get_session(),
                 timeout=self.per_request_timeout,
+                proxy=self._proxy,
             )
 
         return await self._post_fetch_task(url, task)
@@ -99,7 +105,7 @@ class AIOHttpCRLFetcher(CRLFetcher, AIOHttpMixin):
 
 
 async def _grab_crl(
-    url, *, user_agent, session: aiohttp.ClientSession, timeout
+    url, *, user_agent, session: aiohttp.ClientSession, timeout, proxy
 ):
     """
     Fetches a CRL and parses it
@@ -116,6 +122,9 @@ async def _grab_crl(
     :param timeout:
         Timeout in seconds.
 
+    :param proxy:
+        URL of the HTTP proxy to use, or ``None``.
+
     :return:
         An asn1crypto.crl.CertificateList object
     """
@@ -124,7 +133,11 @@ async def _grab_crl(
         headers = {'Accept': 'application/pkix-crl', 'User-Agent': user_agent}
         cl_timeout = aiohttp.ClientTimeout(total=timeout)
         async with session.get(
-            url=url, headers=headers, timeout=cl_timeout, raise_for_status=True
+            url=url,
+            headers=headers,
+            timeout=cl_timeout,
+            raise_for_status=True,
+            proxy=proxy,
         ) as response:
             data = await response.read()
         if pem.detect(data):

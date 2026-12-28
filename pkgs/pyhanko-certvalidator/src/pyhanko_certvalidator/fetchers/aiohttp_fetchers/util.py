@@ -47,9 +47,11 @@ class AIOHttpMixin:
         per_request_timeout=10,
         *,
         budget: FetchBudget | None = None,
+        proxy: str | None = None,
     ):
         self._session = session
         self._budget = budget
+        self._proxy = proxy
         self.user_agent = user_agent or DEFAULT_USER_AGENT
         self.per_request_timeout = per_request_timeout
         self.__results: dict[Any, Any] = {}

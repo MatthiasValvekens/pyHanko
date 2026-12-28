@@ -18,6 +18,11 @@ class AIOHttpFetcherBackend(FetcherBackend):
         Bounds on the amount of fetching performed by the fetchers produced
         by this backend, see :class:`.FetchLimits`. Every call to
         :meth:`get_fetchers` starts a fresh budget.
+    :param proxy:
+        .. versionadded:: 0.34.0
+
+        URL of the HTTP proxy to use for all requests. If ``None``, the proxy
+        settings of the ``aiohttp`` session apply.
     """
 
     def __init__(
@@ -26,24 +31,27 @@ class AIOHttpFetcherBackend(FetcherBackend):
         per_request_timeout=10,
         *,
         limits: FetchLimits = FetchLimits(),  # noqa: B008
+        proxy: str | None = None,
     ):
         self.session = session or LazySession()
         self.per_request_timeout = per_request_timeout
         self.limits = limits
+        self.proxy = proxy
 
     def get_fetchers(self) -> Fetchers:
         session = self.session
         to = self.per_request_timeout
         budget = FetchBudget(self.limits)
+        proxy = self.proxy
         return Fetchers(
             ocsp_fetcher=AIOHttpOCSPFetcher(
-                session, per_request_timeout=to, budget=budget
+                session, per_request_timeout=to, budget=budget, proxy=proxy
             ),
             crl_fetcher=AIOHttpCRLFetcher(
-                session, per_request_timeout=to, budget=budget
+                session, per_request_timeout=to, budget=budget, proxy=proxy
             ),
             cert_fetcher=AIOHttpCertificateFetcher(
-                session, per_request_timeout=to, budget=budget
+                session, per_request_timeout=to, budget=budget, proxy=proxy
             ),
         )
 
