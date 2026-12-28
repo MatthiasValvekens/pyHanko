@@ -933,6 +933,7 @@ class HistoricalResolver(PdfHandler):
         self._ref_parents: (
             dict[generic.Reference, set[generic.Reference]] | None
         ) = None
+        self._undefined_refs: set[generic.Reference] | None = None
 
     def _rebind_trailer_value(self, obj, trailer_ref):
         # Trailer entries come straight from the reader, so indirect references
@@ -1153,6 +1154,44 @@ class HistoricalResolver(PdfHandler):
         elif isinstance(obj, generic.ArrayObject):
             for v in obj:
                 self._collect_indirect_references(v, seen, since_revision)
+
+    def _get_undefined_refs(self) -> set[generic.Reference]:
+        """
+        Find the references that occur in objects reachable from the trailer
+        without being defined in this revision.
+
+        Unlike the usage path machinery, this follows ``/Parent``, since
+        viewers do so as well to look up inherited values.
+        """
+        if self._undefined_refs is not None:
+            return self._undefined_refs
+
+        xrefs = self.reader.xrefs
+        undefined: set[generic.Reference] = set()
+        visited: set[generic.Reference] = set()
+        to_visit: list[generic.PdfObject] = [self.trailer_view]
+        while to_visit:
+            obj = to_visit.pop()
+            # in encrypted files, containers may hold wrapped objects, but
+            # there's no need to decrypt anything to find references
+            if isinstance(obj, generic.DecryptedObjectProxy):
+                obj = obj.raw_object
+
+            if isinstance(obj, generic.IndirectObject):
+                ref = obj.reference
+                # don't dereference undefined objects, that's an error in
+                # strict mode
+                if xrefs.get_historical_ref(ref, self.revision) is None:
+                    undefined.add(ref)
+                elif ref not in visited:
+                    visited.add(ref)
+                    to_visit.append(self(ref))
+            elif isinstance(obj, generic.DictionaryObject):
+                to_visit.extend(obj.values())
+            elif isinstance(obj, generic.ArrayObject):
+                to_visit.extend(obj)
+        self._undefined_refs = undefined
+        return undefined
 
     def _get_usages_of_ref(self, ref: generic.Reference) -> set[RawPdfPath]:
         if not self._usage_paths_complete and (

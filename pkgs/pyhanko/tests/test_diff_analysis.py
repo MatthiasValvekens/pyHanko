@@ -3278,6 +3278,249 @@ def test_sign_twice_with_undefined_refs_strict():
         validate_pdf_signature(s, simple_v_context())
 
 
+# far beyond the /Size of any of the test files
+_DANGLING_ID = 100
+
+
+def _dangling_ref(writer):
+    return generic.IndirectObject(_DANGLING_ID, 0, writer)
+
+
+def _define_dangling(writer, obj):
+    writer.objects[(0, _DANGLING_ID)] = obj
+    # make sure /Size covers the object
+    writer._lastobj_id = _DANGLING_ID
+
+
+def _refer_to_dangling_from_xobject(writer):
+    page = writer.root['/Pages']['/Kids'][0]
+    page['/Resources'][pdf_name('/XObject')] = generic.DictionaryObject(
+        {pdf_name('/Fm0'): _dangling_ref(writer)}
+    )
+    writer.update_container(page['/Resources'])
+
+
+def _widget_with_dangling_parent(writer):
+    widget = generic.DictionaryObject(
+        {
+            pdf_name('/Type'): pdf_name('/Annot'),
+            pdf_name('/Subtype'): pdf_name('/Widget'),
+            pdf_name('/Rect'): generic.ArrayObject(_numbers(50, 50, 250, 100)),
+            pdf_name('/Parent'): _dangling_ref(writer),
+        }
+    )
+    page = writer.root['/Pages']['/Kids'][0]
+    page[pdf_name('/Annots')] = generic.ArrayObject([writer.add_object(widget)])
+    writer.update_container(page)
+
+
+def _refer_to_dangling_from_struct_tree(writer):
+    elem = generic.DictionaryObject(
+        {
+            pdf_name('/S'): pdf_name('/P'),
+            pdf_name('/P'): _dangling_ref(writer),
+        }
+    )
+    writer.root[pdf_name('/StructTreeRoot')] = writer.add_object(
+        generic.DictionaryObject({pdf_name('/K'): writer.add_object(elem)})
+    )
+    writer.update_root()
+
+
+def _refer_to_dangling_from_parent_of_parent(writer):
+    _widget_with_dangling_parent(writer)
+    page = writer.root['/Pages']['/Kids'][0].get_object()
+    widget = page['/Annots'][0]
+    intermediate = generic.DictionaryObject(
+        {pdf_name('/Parent'): _dangling_ref(writer)}
+    )
+    widget[pdf_name('/Parent')] = writer.add_object(intermediate)
+
+
+def _certify_with_dangling_ref(refer, password=None):
+    w = IncrementalPdfFileWriter(BytesIO(MINIMAL))
+    if password is not None:
+        out = BytesIO()
+        plain = copy_into_new_writer(w.prev)
+        plain.encrypt(password)
+        plain.write(out)
+        w = IncrementalPdfFileWriter(out)
+        w.encrypt(password)
+    refer(w)
+    return signers.sign_pdf(
+        w,
+        signers.PdfSignatureMetadata(
+            field_name='Sig1',
+            certify=True,
+            docmdp_permissions=fields.MDPPerm.NO_CHANGES,
+        ),
+        signer=FROM_CA,
+    )
+
+
+def _diff_after_certification(out, strict, password=None):
+    r = PdfFileReader(out, strict=strict)
+    if password is not None:
+        r.decrypt(password)
+    s = r.embedded_signatures[0]
+    s.compute_integrity_info(DEFAULT_DIFF_POLICY)
+    return s.diff_result
+
+
+def _form_xobject():
+    return RawContent(
+        box=BoxConstraints(height=100, width=100), data=b'q Q'
+    ).as_form_xobject()
+
+
+def _text_field():
+    return generic.DictionaryObject(
+        {
+            pdf_name('/FT'): pdf_name('/Tx'),
+            pdf_name('/T'): generic.pdf_string('Foo'),
+            pdf_name('/V'): generic.pdf_string('Bar'),
+        }
+    )
+
+
+@freeze_time('2020-11-01')
+@pytest.mark.parametrize(
+    'refer,define,strict,password',
+    [
+        # in strict mode, reading a file with a dangling /XObject fails
+        (_refer_to_dangling_from_xobject, _form_xobject, False, None),
+        (_widget_with_dangling_parent, _text_field, False, None),
+        (_widget_with_dangling_parent, _text_field, True, None),
+        (_refer_to_dangling_from_parent_of_parent, _text_field, True, None),
+        (_widget_with_dangling_parent, _text_field, True, 'secret'),
+    ],
+    ids=[
+        'xobject',
+        'parent_nonstrict',
+        'parent_strict',
+        'parent_of_parent',
+        'parent_encrypted',
+    ],
+)
+def test_reject_definition_of_dangling_ref(refer, define, strict, password):
+    out = _certify_with_dangling_ref(refer, password)
+    w = IncrementalPdfFileWriter(out)
+    if password is not None:
+        w.encrypt(password)
+    _define_dangling(w, define())
+    w.write_in_place()
+
+    diff_result = _diff_after_certification(out, strict, password)
+    assert isinstance(diff_result, SuspiciousModification)
+    assert 'used but left undefined' in str(diff_result)
+
+
+def _cite_from_dss(writer, ref):
+    writer.root[pdf_name('/DSS')] = generic.DictionaryObject(
+        {pdf_name('/Certs'): generic.ArrayObject([ref])}
+    )
+    writer.update_root()
+
+
+def _cite_from_new_sig_field(writer, ref):
+    fields.append_signature_field(writer, fields.SigFieldSpec('SigNew'))
+    field = writer.root['/AcroForm']['/Fields'][1].get_object()
+    field[pdf_name('/AP')] = generic.DictionaryObject({pdf_name('/N'): ref})
+
+
+@freeze_time('2020-11-01')
+@pytest.mark.parametrize(
+    'refer,cite,strict',
+    [
+        (_widget_with_dangling_parent, _cite_from_dss, True),
+        (_widget_with_dangling_parent, _cite_from_new_sig_field, True),
+        (_refer_to_dangling_from_struct_tree, _cite_from_dss, False),
+        (_refer_to_dangling_from_xobject, _cite_from_new_sig_field, False),
+    ],
+)
+def test_reject_approval_of_dangling_ref_by_rule(refer, cite, strict):
+    out = _certify_with_dangling_ref(refer)
+    w = IncrementalPdfFileWriter(out, strict=False)
+    # a stream, so that it passes as DSS content and as an appearance
+    stream = _form_xobject()
+    stream.update(_text_field())
+    _define_dangling(w, stream)
+    cite(w, _dangling_ref(w))
+    w.write_in_place()
+
+    diff_result = _diff_after_certification(out, strict)
+    assert isinstance(diff_result, SuspiciousModification)
+    assert 'used but left undefined' in str(diff_result)
+
+
+def _refer_to_dangling_from_mark_info(writer):
+    writer.root[pdf_name('/MarkInfo')] = _dangling_ref(writer)
+    writer.update_root()
+
+
+def _refer_to_dangling_from_info(writer):
+    writer.trailer['/Info'] = _dangling_ref(writer)
+    # keep the writer from replacing /Info
+    writer._update_meta = lambda: None
+
+
+@freeze_time('2020-11-01')
+@pytest.mark.parametrize(
+    'refer,elsewhere',
+    [
+        (_widget_with_dangling_parent, _refer_to_dangling_from_mark_info),
+        (_widget_with_dangling_parent, _refer_to_dangling_from_info),
+        (
+            _refer_to_dangling_from_struct_tree,
+            _refer_to_dangling_from_mark_info,
+        ),
+    ],
+)
+def test_reject_definition_of_dangling_ref_used_elsewhere(refer, elsewhere):
+    def _refer_twice(writer):
+        refer(writer)
+        elsewhere(writer)
+
+    out = _certify_with_dangling_ref(_refer_twice)
+    w = IncrementalPdfFileWriter(out, strict=False)
+    w._update_meta = lambda: None
+    _define_dangling(w, _text_field())
+    w.write_in_place()
+
+    # in strict mode, the use in /MarkInfo or /Info is already an error
+    diff_result = _diff_after_certification(out, strict=False)
+    assert isinstance(diff_result, SuspiciousModification)
+    assert 'used but left undefined' in str(diff_result)
+
+
+@freeze_time('2020-11-01')
+@pytest.mark.parametrize('strict', [True, False])
+def test_accept_orphan_next_to_dangling_ref(strict):
+    out = _certify_with_dangling_ref(_widget_with_dangling_parent)
+    w = IncrementalPdfFileWriter(out)
+    w.add_object(generic.pdf_string('Bleh'))
+    w.write_in_place()
+
+    diff_result = _diff_after_certification(out, strict)
+    assert not isinstance(diff_result, SuspiciousModification)
+    assert diff_result.modification_level == ModificationLevel.LTA_UPDATES
+
+
+@freeze_time('2020-11-01')
+@pytest.mark.parametrize('strict', [True, False])
+def test_accept_update_leaving_ref_dangling(strict):
+    out = _certify_with_dangling_ref(_widget_with_dangling_parent)
+    PdfTimeStamper(timestamper=DUMMY_TS).timestamp_pdf(
+        IncrementalPdfFileWriter(out),
+        md_algorithm='sha256',
+        in_place=True,
+    )
+
+    diff_result = _diff_after_certification(out, strict)
+    assert not isinstance(diff_result, SuspiciousModification)
+    assert diff_result.modification_level == ModificationLevel.LTA_UPDATES
+
+
 @pytest.mark.parametrize(
     'x,y,expected',
     [

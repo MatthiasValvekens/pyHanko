@@ -52,16 +52,14 @@ def _find_orphans(hist_rev: HistoricalResolver):
     older ones.
     """
 
-    # Note: this function assumes that there is no shady behaviour with older
-    #  revisions referring to as-of-yet-undefined references in future
-    #  revisions.
-    # TODO I might want to put a failsafe in the PdfFileReader class's
-    #  dereferencing logic to prevent that.
+    # Note: references that older revisions make to objects that they don't
+    #  define are not considered here. The caller has to reject updates that
+    #  define those.
 
-    # This assumption makes finding orphans relatively cheap: we only need to
-    # pull up the dependencies of the older objects that were overwritten
-    # in this exact revision, and we only have to recurse into branches that
-    # pass through new objects themselves.
+    # This makes finding orphans relatively cheap: we only need to pull up
+    # the dependencies of the older objects that were overwritten in this
+    # exact revision, and we only have to recurse into branches that pass
+    # through new objects themselves.
 
     new_refs = hist_rev.explicit_refs_in_revision()
 
@@ -219,6 +217,26 @@ class StandardDiffPolicy(DiffPolicy):
         new_xrefs = new.explicit_refs_in_revision()
 
         explained = defaultdict(set)
+
+        # If the signed revision refers to an object without defining it, then
+        # defining it later changes the signed content. There's no good reason
+        # to do so, and the rules can't be relied upon to catch it: they assume
+        # that new objects were not in use before.
+        # Finding these references requires a full traversal, so only do it if
+        # this revision defines something that the signed one doesn't.
+        newly_defined = {
+            ref
+            for ref in new_xrefs
+            if old.reader.xrefs.get_historical_ref(ref, old.revision) is None
+        }
+        if newly_defined:
+            dangling = newly_defined & old._get_undefined_refs()
+            if dangling:
+                raise SuspiciousModification(
+                    f"The refs {dangling} were used but left undefined in "
+                    f"revision {old.revision}, and revision {new.revision} "
+                    f"assigns them."
+                )
 
         # prepare LUT for refs that are used multiple times in the old revision
         # (this reads all objects in the signed revision, but only enumerates
