@@ -130,7 +130,7 @@ async def _grab_crl(
         if pem.detect(data):
             _, _, data = pem.unarmor(data)
         return crl.CertificateList.load(data)
-    except (ValueError, aiohttp.ClientError) as e:
+    except (ValueError, aiohttp.ClientError, TimeoutError) as e:
         raise errors.CRLFetchError(
             f"Failure to fetch CRL from URL {url}"
         ) from e

@@ -143,7 +143,11 @@ async def _grab_ocsp(
         return process_ocsp_response_data(
             response_data, ocsp_request=ocsp_request, ocsp_url=ocsp_url
         )
-    except (aiohttp.ClientError, errors.OCSPValidationError) as e:
+    except (
+        aiohttp.ClientError,
+        TimeoutError,
+        errors.OCSPValidationError,
+    ) as e:
         raise errors.OCSPFetchError(
             f"Failed to fetch OCSP response from {ocsp_url}",
         ) from e

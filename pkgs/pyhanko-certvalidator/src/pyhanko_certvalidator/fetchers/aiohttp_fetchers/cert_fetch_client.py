@@ -65,7 +65,7 @@ class AIOHttpCertificateFetcher(CertificateFetcher, AIOHttpMixin):
                     session=self.get_session(),
                     url_origin_type=url_origin_type,
                 )
-            except (ValueError, aiohttp.ClientError) as e:
+            except (ValueError, aiohttp.ClientError, TimeoutError) as e:
                 msg = f"Failed to fetch certificate(s) from url {url}."
                 logger.debug(msg, exc_info=e)
                 raise CertificateFetchError(msg)
