@@ -20,6 +20,11 @@ from pyhanko.pdf_utils import generic, misc
 from pyhanko.pdf_utils.decode_limits import DecodePurpose
 from pyhanko.pdf_utils.generic import EncryptedObjAccess, pdf_name
 from pyhanko.pdf_utils.misc import PdfReadError, PdfStrictReadError, peek
+from pyhanko.pdf_utils.parser_settings import (
+    DEFAULT_PARSER_SETTINGS,
+    STRICT_PARSER_SETTINGS,
+    ParserSettings,
+)
 from pyhanko.pdf_utils.rw_common import PdfHandler
 
 __all__ = [
@@ -751,6 +756,9 @@ class XRefBuilder:
         self.handler = handler
         self.stream = stream
         self.strict = strict
+        self.settings = (
+            STRICT_PARSER_SETTINGS if strict else DEFAULT_PARSER_SETTINGS
+        )
         self.last_startxref = last_startxref
         self.sections: list[XRefSection] = []
 
@@ -760,10 +768,12 @@ class XRefBuilder:
 
     def _read_xref_stream_object(self):
         stream = self.stream
-        idnum, generation = read_object_header(stream, strict=self.strict)
+        idnum, generation = read_object_header(
+            stream, strict=self.strict, settings=self.settings
+        )
         xrefstream_ref = generic.Reference(idnum, generation, pdf=self.handler)
         xrefstream = generic.StreamObject.read_from_stream(
-            stream, xrefstream_ref
+            stream, xrefstream_ref, settings=self.settings
         )
         xrefstream.container_ref = xrefstream_ref
         assert xrefstream.raw_get("/Type") == "/XRef"
@@ -804,7 +814,9 @@ class XRefBuilder:
         xref_end = stream.tell()
 
         new_trailer = generic.DictionaryObject.read_from_stream(
-            stream, generic.TrailerReference(self.handler)
+            stream,
+            generic.TrailerReference(self.handler),
+            settings=self.settings,
         )
         assert isinstance(new_trailer, generic.DictionaryObject)
         declared_size = int(new_trailer.raw_get('/Size'))
@@ -931,20 +943,27 @@ class ObjectHeaderReadError(misc.PdfReadError):
     pass
 
 
-def _read_object_header(stream, strict):
+def _read_object_header(stream, strict, settings: ParserSettings):
     # Should never be necessary to read out whitespace, since the
     # cross-reference table should put us in the right spot to read the
     # object header.  In reality... some files have stupid cross reference
     # tables that are off by whitespace bytes.
     extra = misc.skip_over_whitespace(stream)
-    extra |= misc.skip_over_comments(stream)
+    extra |= misc.skip_over_comments(stream, settings=settings)
     idnum_bytes = misc.read_until_whitespace(stream)
     idnum = int(idnum_bytes)
     extra |= misc.skip_over_whitespace(stream)
     generation_bytes = misc.read_until_whitespace(stream)
     generation = int(generation_bytes)
-    stream.read(3)
-    misc.read_non_whitespace(stream, seek_back=True)
+    keyword = stream.read(3)
+    # int() is more permissive than the PDF syntax
+    if settings.exact_extents and not (
+        idnum_bytes.isdigit()
+        and generation_bytes.isdigit()
+        and keyword == b'obj'
+    ):
+        raise ValueError
+    misc.read_non_whitespace(stream, seek_back=True, settings=settings)
 
     if extra and strict:
         logger.warning(
@@ -954,10 +973,12 @@ def _read_object_header(stream, strict):
     return idnum, generation
 
 
-def read_object_header(stream, strict):
+def read_object_header(
+    stream, strict, settings: ParserSettings = DEFAULT_PARSER_SETTINGS
+):
     pos = stream.tell()
     try:
-        return _read_object_header(stream, strict)
+        return _read_object_header(stream, strict, settings)
     except ValueError as e:
         raise ObjectHeaderReadError(
             f"Failed to read object header at {pos}"

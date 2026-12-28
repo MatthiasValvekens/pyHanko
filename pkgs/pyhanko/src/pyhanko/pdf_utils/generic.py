@@ -36,6 +36,7 @@ from .misc import (
     read_until_regex,
     skip_over_whitespace,
 )
+from .parser_settings import DEFAULT_PARSER_SETTINGS, ParserSettings
 
 if typing.TYPE_CHECKING:
     from .crypt.api import SecurityHandler
@@ -233,6 +234,7 @@ def read_object(
     container_ref: 'Dereferenceable',
     as_metadata_stream: bool = False,
     in_content_stream: ContentOpReading = ContentOpReading.NO,
+    settings: ParserSettings = DEFAULT_PARSER_SETTINGS,
 ) -> 'PdfObject':
     """
     Read a PDF object from an input stream.
@@ -255,6 +257,8 @@ def read_object(
     :param in_content_stream:
         Whether we are parsing inside a content stream (where
         certain kinds of object cannot occur).
+    :param settings:
+        Parser settings; internal API.
     :return:
         A :class:`.PdfObject`.
     """
@@ -275,13 +279,17 @@ def read_object(
                 container_ref,
                 as_metadata_stream=as_metadata_stream,
                 in_content_stream=in_content_stream.nest(),
+                settings=settings,
             )
         else:
-            result = read_hex_string_from_stream(stream)
+            result = read_hex_string_from_stream(stream, settings=settings)
     elif idx == 2:
         # array object
         result = ArrayObject.read_from_stream(
-            stream, container_ref, in_content_stream=in_content_stream.nest()
+            stream,
+            container_ref,
+            in_content_stream=in_content_stream.nest(),
+            settings=settings,
         )
     elif idx == 3 or idx == 4:
         # boolean object
@@ -291,11 +299,8 @@ def read_object(
         result = read_string_from_stream(stream)
     elif idx == 7:
         # comment
-        while tok not in (b'\r', b'\n'):
-            tok = stream.read(1)
-        read_non_whitespace(stream)
-        stream.seek(-1, os.SEEK_CUR)
-        result = read_object(stream, container_ref)
+        read_non_whitespace(stream, seek_back=True, settings=settings)
+        result = read_object(stream, container_ref, settings=settings)
     elif in_content_stream == ContentOpReading.GRAPHIC_OPS and tok.isalpha():
         # operator literal
         literal = read_until_delimiter(stream)
@@ -561,6 +566,7 @@ class ArrayObject(list, PdfObject):
         stream,
         container_ref,
         in_content_stream: ContentOpReading = ContentOpReading.NO,
+        settings: ParserSettings = DEFAULT_PARSER_SETTINGS,
     ):
         arr = ArrayObject()
         tmp = stream.read(1)
@@ -568,16 +574,20 @@ class ArrayObject(list, PdfObject):
             raise PdfReadError("Could not read array")
         while True:
             # skip leading whitespace & check for array ending
-            peekahead = read_non_whitespace(stream)
+            peekahead = read_non_whitespace(stream, settings=settings)
             if peekahead == b"]":
                 break
             stream.seek(-1, os.SEEK_CUR)
+            start = stream.tell()
             # read and append obj
-            arr.append(
-                read_object(
-                    stream, container_ref, in_content_stream=in_content_stream
-                )
+            obj = read_object(
+                stream,
+                container_ref,
+                in_content_stream=in_content_stream,
+                settings=settings,
             )
+            _check_nested_object(obj, start, settings)
+            arr.append(obj)
         return arr
 
 
@@ -802,12 +812,15 @@ HEX_DIGITS = b'0123456789abcdefABCDEF'
 
 def read_hex_string_from_stream(
     stream,
+    settings: ParserSettings = DEFAULT_PARSER_SETTINGS,
 ) -> Union['ByteStringObject', 'TextStringObject']:
     """
     Read a hex string from a stream into a PDF string object.
 
     :param stream:
         An input stream.
+    :param settings:
+        Parser settings; internal API.
     """
     stream.read(1)
     start = stream.tell()
@@ -844,7 +857,7 @@ def read_hex_string_from_stream(
     def read_tokens():
         nonlocal odd
         while True:
-            tok = read_non_whitespace(stream)
+            tok = read_non_whitespace(stream, settings=settings)
             if tok == b">":
                 return
             elif tok not in HEX_DIGITS:
@@ -1240,11 +1253,52 @@ def _normalise_key(key):
     return key
 
 
-def _maybe_read_stream_payload(stream, data, handler):
+def _check_nested_object(obj, start: int, settings: ParserSettings):
+    if settings.exact_extents and isinstance(obj, StreamObject):
+        raise PdfStrictReadError(f"Found a nested stream at position {start}")
+
+
+def _read_exact_stream_payload(stream, data, handler):
+    # Some software disregards the length if it can't make sense of what comes
+    # after the 'stream' keyword, and then processes the stream data as if it
+    # were part of the file structure.
     pos = stream.tell()
-    s = read_non_whitespace(stream, allow_eof=True)
+    eol = stream.read(2)
+    if eol != b'\r\n':
+        if not eol.startswith(b'\n'):
+            raise PdfStrictReadError(
+                f"The 'stream' keyword before position {pos} is not followed "
+                f"by a line feed"
+            )
+        stream.seek(pos + 1)
+    start = stream.tell()
+    length = data.get('/Length')
+    if isinstance(length, IndirectObject):
+        length = handler.get_object(length.reference)
+        stream.seek(start)
+    stream_data = None
+    if isinstance(length, NumberObject) and length >= 0:
+        stream_data = stream.read(length)
+    if stream_data is None or len(stream_data) != length:
+        raise PdfStrictReadError(
+            f"The length of the stream at position {start} is wrong"
+        )
+    skip_over_whitespace(stream)
+    end = stream.tell()
+    if stream.read(9) != b'endstream':
+        raise PdfStrictReadError(f"Expected 'endstream' at position {end}")
+    return stream_data
+
+
+def _maybe_read_stream_payload(
+    stream, data, handler, settings: ParserSettings = DEFAULT_PARSER_SETTINGS
+):
+    pos = stream.tell()
+    s = read_non_whitespace(stream, allow_eof=True, settings=settings)
     stream_data = None
     if s == b's' and stream.read(5) == b'tream':
+        if settings.exact_extents:
+            return _read_exact_stream_payload(stream, data, handler)
         # odd PDF file output has spaces after 'stream' keyword
         # but before EOL. Original PyPDF2 patch provided by Danial Sandler,
         # modified by Matthias Valvekens
@@ -1256,7 +1310,7 @@ def _maybe_read_stream_payload(stream, data, handler):
             length = handler.get_object(length)
             stream.seek(t)
         stream_data = stream.read(length)
-        e = read_non_whitespace(stream)
+        e = read_non_whitespace(stream, settings=settings)
         ndstream = stream.read(8)
         if (e + ndstream) != b"endstream":
             # (sigh) - the odd PDF file has a length that is too long, so
@@ -1403,6 +1457,7 @@ class DictionaryObject(dict, PdfObject):
         container_ref: 'Dereferenceable',
         as_metadata_stream: bool = False,
         in_content_stream: ContentOpReading = ContentOpReading.NO,
+        settings: ParserSettings = DEFAULT_PARSER_SETTINGS,
     ):
         tmp = stream.read(2)
         if tmp != b"<<":
@@ -1413,9 +1468,12 @@ class DictionaryObject(dict, PdfObject):
         data = {}
         handler = container_ref.get_pdf_handler()
         while True:
-            tok = read_non_whitespace(stream)
+            tok = read_non_whitespace(stream, settings=settings)
             if tok == b">":
-                stream.read(1)
+                if stream.read(1) != b">" and settings.exact_extents:
+                    raise PdfStrictReadError(
+                        f"Expected '>>' at position {stream.tell() - 2}"
+                    )
                 break
             stream.seek(-1, os.SEEK_CUR)
             try:
@@ -1424,11 +1482,15 @@ class DictionaryObject(dict, PdfObject):
                 raise PdfReadError(
                     f"Failed to read dictionary key at byte 0x{hex(stream.tell())}; expected PDF name"
                 ) from ex
-            read_non_whitespace(stream)
-            stream.seek(-1, os.SEEK_CUR)
+            read_non_whitespace(stream, seek_back=True, settings=settings)
+            value_start = stream.tell()
             value = read_object(
-                stream, container_ref, in_content_stream=in_content_stream
+                stream,
+                container_ref,
+                in_content_stream=in_content_stream,
+                settings=settings,
             )
+            _check_nested_object(value, value_start, settings)
             if key not in data:
                 data[key] = value
             else:
@@ -1436,7 +1498,8 @@ class DictionaryObject(dict, PdfObject):
                     "Multiple definitions in dictionary at byte "
                     f"{hex(stream.tell())} for key {key}"
                 )
-                if handler.strict:
+                # the key might be /Length
+                if settings.exact_extents or handler.strict:
                     raise PdfStrictReadError(err)
                 else:
                     logger.warning(err)
@@ -1444,7 +1507,9 @@ class DictionaryObject(dict, PdfObject):
         if in_content_stream:
             stream_data = None
         else:
-            stream_data = _maybe_read_stream_payload(stream, data, handler)
+            stream_data = _maybe_read_stream_payload(
+                stream, data, handler, settings
+            )
         if stream_data is not None:
             # pass in everything as encoded data, the StreamObject class
             # will take care of decoding as necessary

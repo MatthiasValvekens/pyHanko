@@ -33,6 +33,11 @@ from .decode_limits import DecodeContext, DecodeLimits, DecodePurpose
 from .metadata.info import view_from_info_dict
 from .metadata.model import DocumentMetadata
 from .misc import PdfReadError, PdfStrictReadError
+from .parser_settings import (
+    DEFAULT_PARSER_SETTINGS,
+    STRICT_PARSER_SETTINGS,
+    ParserSettings,
+)
 from .rw_common import PdfHandler
 from .xref import (
     ObjStreamRef,
@@ -507,33 +512,14 @@ class PdfFileReader(PdfHandler):
                 ref.idnum, marker.obj_stream_id, marker.ix_in_stream
             )
         else:
-            obj_start = marker
-            # standard indirect object
-            self.stream.seek(obj_start)
-            idnum, generation = read_object_header(
-                self.stream, strict=self.strict
-            )
-            if idnum != ref.idnum or generation != ref.generation:
-                raise PdfReadError(
-                    f"Expected object ID ({ref.idnum} {ref.generation}) "
-                    f"does not match actual ({idnum} {generation})."
-                )
-            retval = generic.read_object(
-                self.stream,
-                generic.Reference(idnum, generation, self),
+            retval = self._read_object_at(
+                marker,
+                generic.Reference(ref.idnum, ref.generation, self),
+                STRICT_PARSER_SETTINGS
+                if self.strict
+                else DEFAULT_PARSER_SETTINGS,
                 as_metadata_stream=as_metadata_stream,
             )
-            generic.read_non_whitespace(self.stream, seek_back=True)
-            obj_data_end = self.stream.tell() - 1
-            endobj = self.stream.read(6)
-            if endobj != b'endobj':
-                if self.strict:  # pragma: nocover
-                    raise PdfStrictReadError(
-                        f'Expected endobj marker at position {obj_data_end} '
-                        f'but found {endobj!r}'
-                    )
-            else:
-                generic.read_non_whitespace(self.stream, seek_back=True)
 
         # override encryption is used for the /Encrypt dictionary
         # and objects inside object streams should also remain unencrypted
@@ -548,6 +534,46 @@ class PdfFileReader(PdfHandler):
             # a proxy object
             retval = generic.proxy_encrypted_obj(retval, sh)
         return retval
+
+    def _read_object_at(
+        self,
+        location: int,
+        ref: generic.Reference,
+        settings: ParserSettings,
+        as_metadata_stream: bool = False,
+    ) -> generic.PdfObject:
+        """
+        Internal method to read an object at a given position in the file,
+        without decrypting it. This leaves the stream right after the object.
+
+        The length of a stream object is looked up in the PDF handler that
+        ``ref`` is associated with.
+        """
+        stream = self.stream
+        stream.seek(location)
+        idnum, generation = read_object_header(
+            stream, strict=self.strict, settings=settings
+        )
+        if idnum != ref.idnum or generation != ref.generation:
+            raise PdfReadError(
+                f"Expected object ID ({ref.idnum} {ref.generation}) "
+                f"does not match actual ({idnum} {generation})."
+            )
+        obj = generic.read_object(
+            stream,
+            ref,
+            as_metadata_stream=as_metadata_stream,
+            settings=settings,
+        )
+        misc.read_non_whitespace(stream, seek_back=True, settings=settings)
+        obj_data_end = stream.tell()
+        endobj = stream.read(6)
+        if endobj != b'endobj' and settings.exact_extents:
+            raise PdfStrictReadError(
+                f'Expected endobj marker at position {obj_data_end} '
+                f'but found {endobj!r}'
+            )
+        return obj
 
     def cache_get_indirect_object(self, generation, idnum):
         out = self.resolved_objects.get((generation, idnum))

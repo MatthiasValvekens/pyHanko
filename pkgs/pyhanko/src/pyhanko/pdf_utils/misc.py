@@ -17,6 +17,12 @@ from typing import TypeVar
 
 from pyhanko_certvalidator.util import CancelableAsyncIterator, ConsList
 
+from .parser_settings import (
+    DEFAULT_PARSER_SETTINGS,
+    CommentHandling,
+    ParserSettings,
+)
+
 __all__ = [
     'DEFAULT_CHUNK_SIZE',
     'ConsList',
@@ -138,7 +144,12 @@ def is_regular_character(byte_value: int):
     return byte_value not in PDF_WHITESPACE and byte_value not in PDF_DELIMITERS
 
 
-def read_non_whitespace(stream, seek_back=False, allow_eof=False):
+def read_non_whitespace(
+    stream,
+    seek_back=False,
+    allow_eof=False,
+    settings: ParserSettings = DEFAULT_PARSER_SETTINGS,
+):
     """
     Finds and reads the next non-whitespace character (ignores whitespace).
     """
@@ -156,7 +167,7 @@ def read_non_whitespace(stream, seek_back=False, allow_eof=False):
             break
         else:
             stream.seek(-1, os.SEEK_CUR)
-            skip_over_comments(stream)
+            skip_over_comments(stream, settings=settings)
             tok = PDF_WHITESPACE[0]
     if seek_back:
         stream.seek(-1, os.SEEK_CUR)
@@ -199,7 +210,11 @@ def skip_over_whitespace(
     return cnt > 1
 
 
-def skip_over_comments(stream, error_on_end_of_stream=True) -> bool:
+def skip_over_comments(
+    stream,
+    error_on_end_of_stream=True,
+    settings: ParserSettings = DEFAULT_PARSER_SETTINGS,
+) -> bool:
     """
     Skip over comments and position the cursor at the first byte after
     the chunk of continuous whitespace starting with the EOL sequence following
@@ -209,11 +224,17 @@ def skip_over_comments(stream, error_on_end_of_stream=True) -> bool:
         stream to read
     :param error_on_end_of_stream:
         Raise an error if the stream ended prematurely.
+    :param settings:
+        Parser settings; internal API.
     :return:
         ``True`` if a comment was read.
     """
     tok = stream.read(1)
     seen = False
+    if tok == b'%' and settings.comments == CommentHandling.REFUSE:
+        raise PdfReadError(
+            f"unexpected comment at position {stream.tell() - 1}"
+        )
     while tok == b'%':
         seen = True
         while tok not in (b'\n', b'\r', b''):
