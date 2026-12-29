@@ -2420,7 +2420,7 @@ def test_circular_xref_sections():
         open(PDF_DATA_DIR + '/circular-xref-chain.pdf', 'rb') as f,
         pytest.raises(misc.PdfReadError, match="startxref loop"),
     ):
-        PdfFileReader(f)
+        PdfFileReader(f, strict=False)
 
 
 def test_malformed_prev():
@@ -2428,7 +2428,7 @@ def test_malformed_prev():
         open(PDF_DATA_DIR + '/xref-malformed-prev.pdf', 'rb') as f,
         pytest.raises(misc.PdfReadError, match="Expected /Prev to be a number"),
     ):
-        PdfFileReader(f)
+        PdfFileReader(f, strict=False)
 
 
 @pytest.mark.parametrize(

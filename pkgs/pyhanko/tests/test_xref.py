@@ -1,5 +1,6 @@
 import binascii
 import os
+import re
 from io import BytesIO
 
 import pytest
@@ -21,6 +22,7 @@ from pyhanko.pdf_utils.xref import (
 from pyhanko_testing_commons.test_data.samples import (
     MINIMAL,
     MINIMAL_AES256,
+    MINIMAL_HYBRID,
     MINIMAL_TWO_FIELDS_TAGGED,
     MINIMAL_XREF,
     NONEXISTENT_XREF_PATH,
@@ -69,6 +71,120 @@ def test_mildly_malformed_xref_read(fname):
         # try something
         root = reader.root
         assert '/Pages' in root
+
+
+@pytest.mark.parametrize(
+    'fname',
+    [
+        'minimal-badxref.pdf',
+        'circular-xref-chain.pdf',
+        'xref-malformed-prev.pdf',
+    ],
+)
+def test_badly_aligned_xref_table_strict(fname):
+    with (
+        open(os.path.join(PDF_DATA_DIR, fname), 'rb') as inf,
+        pytest.raises(
+            misc.PdfStrictReadError, match='Malformed xref table entry'
+        ),
+    ):
+        PdfFileReader(inf)
+
+
+def _assert_only_readable_in_nonstrict_mode(data, err):
+    r = PdfFileReader(BytesIO(data), strict=False)
+    assert '/Pages' in r.root
+    with pytest.raises(misc.PdfStrictReadError, match=err):
+        PdfFileReader(BytesIO(data))
+
+
+@pytest.mark.parametrize('eol', [b' \r', b' \n', b'\r\n'])
+@pytest.mark.parametrize('header_eol', [b'\r', b'\n', b'\r\n', b' \r\n'])
+def test_xref_table_line_endings_strict(eol, header_eol):
+    data = re.sub(rb'(?<= [nf]) \n', eol, MINIMAL)
+    data = data.replace(b'xref\n0 5\n', b'xref\n0 5' + header_eol)
+    assert '/Pages' in PdfFileReader(BytesIO(data)).root
+
+
+@pytest.mark.parametrize('eol', [b'\n', b'\r', b'  ', b' \r\n', b'\n\n\n'])
+def test_xref_table_entry_wrong_line_ending(eol):
+    data = MINIMAL.replace(b'65535 f \n', b'65535 f' + eol)
+    _assert_only_readable_in_nonstrict_mode(
+        data, 'Malformed xref table entry|Unknown marker'
+    )
+
+
+@pytest.mark.parametrize(
+    'header',
+    [
+        b'0 5\n\n',
+        b'0 5\x00',
+        b'0 5 ',
+        b'0\n5\n',
+        b'+0 5\n',
+        b'0 5 % comment\n',
+        b'% comment\n0 5\n',
+    ],
+)
+def test_malformed_xref_subsection_header(header):
+    data = MINIMAL.replace(b'xref\n0 5\n', b'xref\n' + header)
+    _assert_only_readable_in_nonstrict_mode(
+        data, 'Malformed xref subsection|Unknown marker'
+    )
+
+
+def test_xref_table_comment_before_trailer():
+    data = MINIMAL.replace(b'trailer', b'% comment\ntrailer')
+    _assert_only_readable_in_nonstrict_mode(data, 'Malformed xref subsection')
+
+
+def test_xref_keyword_not_followed_by_whitespace():
+    data = MINIMAL.replace(b'xref\n0 5', b'xref%\n0 5')
+    _assert_only_readable_in_nonstrict_mode(data, 'whitespace after xref')
+
+
+def _with_prev_gap(gap):
+    # an update without any changes, after inserting the gap
+    base = MINIMAL.replace(b'xref\n0 5', gap + b'xref\n0 5', 1)
+    position = len(base)
+    return base + (
+        b'xref\n0 0\ntrailer\n<< /Root 1 0 R /Size 5 /Prev 565 >>\n'
+        b'startxref\n%d\n%%%%EOF\n' % position
+    )
+
+
+def _with_startxref_gap(gap):
+    return MINIMAL.replace(b'xref\n0 5', gap + b'xref\n0 5', 1)
+
+
+def _with_hybrid_gap(gap):
+    # /XRefStm points to 504; adjust all pointers to later sections
+    return re.sub(
+        rb'(/Prev |startxref\n)(\d+)',
+        lambda m: m[1] + b'%d' % (int(m[2]) + len(gap)),
+        MINIMAL_HYBRID[:504] + gap + MINIMAL_HYBRID[504:],
+    )
+
+
+xref_gaps = pytest.mark.parametrize(
+    'add_gap', [_with_startxref_gap, _with_prev_gap, _with_hybrid_gap]
+)
+
+
+@xref_gaps
+@pytest.mark.parametrize('gap', [b'\n', b'\r'])
+def test_single_eol_character_before_xref_section(add_gap, gap):
+    assert '/Pages' in PdfFileReader(BytesIO(add_gap(gap))).root
+
+
+@xref_gaps
+@pytest.mark.parametrize(
+    'gap', [b' ', b'\r\n', b'\n\n', b'\n' * 40, b'\x00', b'\t', b'\x0c']
+)
+def test_other_whitespace_before_xref_section(add_gap, gap):
+    _assert_only_readable_in_nonstrict_mode(
+        add_gap(gap), 'unexpected whitespace'
+    )
 
 
 def test_hopelessly_malformed_xref_read():
