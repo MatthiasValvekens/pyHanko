@@ -8,6 +8,7 @@ from pyhanko.cli.commands.signing.pkcs11_cli import (
     P11_PIN_ENV_VAR,
     P11_SIGNING_PIN_ENV_VAR,
 )
+from pyhanko.pdf_utils.reader import PdfFileReader
 from pyhanko_testing_commons.test_utils.pkcs11_utils.config import P11TestConfig
 
 from .conftest import (
@@ -201,6 +202,43 @@ def test_cli_addsig_pkcs11_read_interm_from_file(
         obj=pinentry_context,
     )
     assert not result.exception, result.output
+
+
+@pytest.mark.hsm(platform='softhsm')
+@pytest.mark.algo(algo='rsa')
+def test_cli_addsig_pkcs11_prefer_pss(
+    cli_runner,
+    post_validate,
+    p11_config,
+    pinentry_context,
+):
+    result = cli_runner.invoke(
+        cli_root,
+        [
+            'sign',
+            'addsig',
+            '--field',
+            'Sig1',
+            '--prefer-pss',
+            'pkcs11',
+            '--lib',
+            p11_config.module,
+            '--token-label',
+            p11_config.token_label,
+            '--cert-label',
+            p11_config.cert_label,
+            '--other-cert',
+            p11_config.cert_chain_labels[1],
+            INPUT_PATH,
+            SIGNED_OUTPUT_PATH,
+        ],
+        obj=pinentry_context,
+    )
+    assert not result.exception, result.output
+    with open(SIGNED_OUTPUT_PATH, 'rb') as outf:
+        signer_info = PdfFileReader(outf).embedded_signatures[0].signer_info
+        sig_algo = signer_info['signature_algorithm']['algorithm'].native
+    assert sig_algo == 'rsassa_pss'
 
 
 @pytest.mark.hsm(exclude='safenet')

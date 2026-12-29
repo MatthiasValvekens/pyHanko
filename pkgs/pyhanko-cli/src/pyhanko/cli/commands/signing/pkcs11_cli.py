@@ -173,6 +173,7 @@ def _pkcs11_signer_context(
             raw_mechanism=raw_mechanism,
             other_certs_to_pull=other_cert,
             other_certs=other_certs_from_files,
+            prefer_pss=ctx.prefer_pss,
         )
 
     pin = pkcs11_config.user_pin
