@@ -1,5 +1,6 @@
 ![Codecov](https://img.shields.io/codecov/c/github/MatthiasValvekens/pyHanko)
 ![pypi](https://img.shields.io/pypi/v/pyHanko.svg)
+![Python versions](https://img.shields.io/pypi/pyversions/pyHanko.svg)
 
 
 ``pyhanko`` is a library for working with signatures in PDF documents.
