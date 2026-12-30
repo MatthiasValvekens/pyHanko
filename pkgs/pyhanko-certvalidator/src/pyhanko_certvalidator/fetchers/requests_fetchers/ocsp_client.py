@@ -29,8 +29,11 @@ class RequestsOCSPFetcher(OCSPFetcher, RequestsFetcherMixin):
         request_nonces=True,
         *,
         budget: FetchBudget | None = None,
+        proxy: str | None = None,
     ):
-        super().__init__(user_agent, per_request_timeout, budget=budget)
+        super().__init__(
+            user_agent, per_request_timeout, budget=budget, proxy=proxy
+        )
         if certid_hash_algo not in ('sha1', 'sha256'):
             raise ValueError(
                 f'certid_hash_algo must be one of "sha1", "sha256", not '
