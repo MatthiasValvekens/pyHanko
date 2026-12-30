@@ -6,6 +6,56 @@ Release history
 pyHanko
 -------
 
+.. _release-0.38.3:
+
+0.38.3
+======
+
+*Release date:* 2026-12-31
+
+
+.. note::
+
+    This release brings a number of behaviour changes in strict mode
+    and the way the difference checker works, as part of a series of
+    vulnerability fixes. These may cause files that were previously
+    accepted to be rejected.
+
+    Feel free to open a thread in `the discussion forum <https://github.com/MatthiasValvekens/pyHanko/discussions>`_
+    should you run into such examples.
+    As always: make sure you have example files that reproduce the issue.
+
+
+
+Dependency changes
+------------------
+
+ * Relax ``python-pkcs11`` upper bound to ``<0.11``
+
+
+Bugs fixed
+----------
+
+ * Omit SHA-512 parameters for Ed25519 CMS signatures (RFC 8419)
+ * Read and write seed value ``/DigestMethod`` entries as PDF names
+ * Select suitable CMS digests for ML-DSA signatures
+ * Drop layout tables before subsetting embedded fonts
+ * Don't treat free entries for unused refs as object freeing
+ * validation: raise ``SignatureValidationError`` for unknown CMS digest OIDs
+ * Raise ``PdfReadError`` for out-of-range xref offsets
+ * Import ``DSAPrivateKey`` lazily in ``SimpleSigner``
+ * Normalize Form XObject ``/BBox`` coordinates in ``init_xobject_dictionary``
+ * Write small and large floats without an exponent
+ * Increase strictness of xref parsing in strict mode
+ * Recognise structure tree object references inside ``/K`` arrays
+ * Resolve indirect coordinates when checking annotation visibility
+ * Do not treat dangling references in signed revisions as orphans
+ * Refuse objects without a clear start or end in strict mode
+ * Centralise two internal helpers
+ * Reject updates with data that no xref section accounts for
+ * Track references to overridden objects instead of paths
+
+
 .. _release-0.38.2:
 
 0.38.2
