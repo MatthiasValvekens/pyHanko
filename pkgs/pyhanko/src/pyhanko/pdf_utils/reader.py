@@ -44,6 +44,7 @@ from .xref import (
     TrailerDictionary,
     XRefBuilder,
     XRefCache,
+    parse_object_stream_header,
     read_object_header,
 )
 
@@ -283,6 +284,12 @@ class PdfFileReader(PdfHandler):
         self._input_version = input_version
         return input_version
 
+    @property
+    def _parser_settings(self) -> ParserSettings:
+        return (
+            STRICT_PARSER_SETTINGS if self.strict else DEFAULT_PARSER_SETTINGS
+        )
+
     def _get_object_from_stream(self, idnum, stmnum, idx):
         # indirect reference to object in object stream
         # read the entire object stream into memory
@@ -299,13 +306,12 @@ class PdfFileReader(PdfHandler):
                 return generic.NullObject()
         stream_data = BytesIO(stream.read_data(DecodePurpose.OBJECT_STREAM))
         first_object = stream['/First']
+        header = parse_object_stream_header(
+            stream_data, stream['/N'], self._parser_settings
+        )
         for i in range(stream['/N']):
             try:
-                misc.read_non_whitespace(stream_data, seek_back=True)
-                objnum = generic.NumberObject.read_from_stream(stream_data)
-                misc.read_non_whitespace(stream_data, seek_back=True)
-                offset = generic.NumberObject.read_from_stream(stream_data)
-                misc.read_non_whitespace(stream_data, seek_back=True)
+                objnum, offset = next(header)
             except ValueError:
                 if self.strict:
                     raise PdfStrictReadError(
@@ -515,9 +521,7 @@ class PdfFileReader(PdfHandler):
             retval = self._read_object_at(
                 marker,
                 generic.Reference(ref.idnum, ref.generation, self),
-                STRICT_PARSER_SETTINGS
-                if self.strict
-                else DEFAULT_PARSER_SETTINGS,
+                self._parser_settings,
                 as_metadata_stream=as_metadata_stream,
             )
 

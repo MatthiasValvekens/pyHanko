@@ -3,11 +3,13 @@ from io import BytesIO
 import pytest
 from pyhanko.pdf_utils import generic, misc
 from pyhanko.pdf_utils.parser_settings import (
+    STRICT_PARSER_SETTINGS,
     CommentHandling,
     ExtentHandling,
     ParserSettings,
 )
 from pyhanko.pdf_utils.reader import PdfFileReader
+from pyhanko.pdf_utils.xref import parse_object_stream_header
 from pyhanko_testing_commons.test_data.samples import MINIMAL
 
 NO_COMMENTS = ParserSettings(comments=CommentHandling.REFUSE)
@@ -151,3 +153,41 @@ def test_comment_before_object():
     assert generic.read_object(BytesIO(b'%x\n%y\n 1'), REF) == 1
     with pytest.raises(misc.PdfReadError, match='unexpected comment'):
         generic.read_object(BytesIO(b'%x\n1'), REF, settings=NO_COMMENTS)
+
+
+@pytest.mark.parametrize(
+    'settings', [ParserSettings(), STRICT_PARSER_SETTINGS, NO_COMMENTS]
+)
+@pytest.mark.parametrize('header', [b'5 0 6 12', b' 5\n0\r\n6  12 (a)'])
+def test_object_stream_header(header, settings):
+    entries = parse_object_stream_header(BytesIO(header), 2, settings)
+    assert list(entries) == [(5, 0), (6, 12)]
+
+
+@pytest.mark.parametrize('header', [b'+5 0', b'5 -1', b'5 1.0', b'5 1-'])
+def test_object_stream_header_unsigned_integers_only(header):
+    entries = parse_object_stream_header(
+        BytesIO(header), 1, STRICT_PARSER_SETTINGS
+    )
+    with pytest.raises(ValueError):
+        next(entries)
+
+
+def test_object_stream_header_signed_number_nonstrict():
+    entries = parse_object_stream_header(BytesIO(b'+5 0'), 1)
+    assert next(entries) == (5, 0)
+
+
+def test_object_stream_header_comment():
+    header = b'5 %x\n0'
+    assert next(parse_object_stream_header(BytesIO(header), 1)) == (5, 0)
+    with pytest.raises(misc.PdfReadError, match='unexpected comment'):
+        next(parse_object_stream_header(BytesIO(header), 1, NO_COMMENTS))
+
+
+@pytest.mark.parametrize('garbage', [b'x', b'.', b'1.2.3'])
+def test_object_stream_header_is_read_lazily(garbage):
+    entries = parse_object_stream_header(BytesIO(b'5 0 ' + garbage), 2)
+    assert next(entries) == (5, 0)
+    with pytest.raises(ValueError):
+        next(entries)

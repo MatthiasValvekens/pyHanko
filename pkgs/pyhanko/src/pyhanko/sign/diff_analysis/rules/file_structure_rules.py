@@ -104,25 +104,18 @@ class XrefStreamRule(WhitelistRule):
         self, old: HistoricalResolver, new: HistoricalResolver
     ) -> Iterable[ReferenceUpdate]:
         xrefs = new.reader.xrefs
-        xref_meta = xrefs.get_xref_container_info(new.revision)
-        xref_stm = xref_meta.stream_ref
-        if xref_stm is not None and old.is_ref_unassignable(xref_stm):
-            yield ReferenceUpdate(xref_stm)
+        stream_refs = {xrefs.get_xref_container_info(new.revision).stream_ref}
 
         # If this revision is followed by a hybrid one, then we must
-        #  clear the ref to the hybrid stream as well. Let's take care of that.
-
-        # Note: this check is only relevant in nonstrict mode because
+        #  clear the ref to the hybrid stream as well.
+        # Note: this is only relevant in nonstrict mode because
         #  hybrid-reference docs are banned otherwise.
-        if new.reader.strict:
-            return
+        if not new.reader.strict:
+            stream_refs.update(
+                meta.stream_ref
+                for _, meta in xrefs.hybrid_streams_in_update(new.revision)
+            )
 
-        try:
-            next_rev_data = xrefs.get_xref_data(new.revision + 1)
-        except IndexError:
-            return
-
-        if next_rev_data.hybrid is not None:
-            hyb_xref_stm = next_rev_data.hybrid.meta_info.stream_ref
-            if hyb_xref_stm and old.is_ref_unassignable(hyb_xref_stm):
-                yield ReferenceUpdate(hyb_xref_stm)
+        for ref in stream_refs:
+            if ref is not None and old.is_ref_unassignable(ref):
+                yield ReferenceUpdate(ref)

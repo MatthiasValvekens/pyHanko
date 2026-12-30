@@ -1064,6 +1064,21 @@ def test_count_refs_in_hybrid():
         assert len(r.xrefs.explicit_refs_in_revision(1)) == 6
 
 
+def test_hybrid_streams_in_update():
+    r = PdfFileReader(BytesIO(MINIMAL_HYBRID))
+    hybrid = r.xrefs.get_xref_data(1).hybrid
+    assert r.xrefs.total_revisions == 2
+    for revision in (0, 1):
+        assert list(r.xrefs.hybrid_streams_in_update(revision)) == [
+            (1, hybrid.meta_info)
+        ]
+
+
+def test_no_hybrid_streams_in_update():
+    r = PdfFileReader(BytesIO(MINIMAL_XREF))
+    assert not list(r.xrefs.hybrid_streams_in_update(0))
+
+
 @pytest.mark.parametrize(
     'fname', ['minimal-hybrid-xref.pdf', 'minimal-hybrid-xref-mswordstyle.pdf']
 )

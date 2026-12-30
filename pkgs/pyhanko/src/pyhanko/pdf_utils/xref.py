@@ -12,6 +12,7 @@ import re
 import struct
 from collections.abc import Iterator
 from dataclasses import dataclass
+from decimal import InvalidOperation
 from io import BytesIO
 from itertools import chain
 from typing import ClassVar
@@ -43,6 +44,7 @@ __all__ = [
     'XRefSectionType',
     'XRefStream',
     'XRefType',
+    'parse_object_stream_header',
     'parse_xref_stream',
     'parse_xref_table',
     'read_object_header',
@@ -1262,6 +1264,30 @@ class XRefCache:
         section = self._xref_sections[revision]
         return section.xref_data
 
+    def hybrid_streams_in_update(
+        self, revision: int
+    ) -> Iterator[tuple[int, XRefSectionMetaInfo]]:
+        """
+        List the hybrid cross-reference streams that can be defined by the
+        update that created a given revision.
+
+        Besides the revision's own hybrid stream, this includes the one used by
+        the next revision, since that one may already have been defined in
+        the preceding update.
+
+        :param revision:
+            A revision number.
+        :return:
+            A generator yielding the number of the revision that uses the
+            stream, together with the stream's metadata.
+        """
+        for ix, section in enumerate(
+            self._xref_sections[revision : revision + 2], start=revision
+        ):
+            hybrid = section.xref_data.hybrid
+            if hybrid is not None:
+                yield ix, hybrid.meta_info
+
     def explicit_refs_in_revision(self, revision) -> set[generic.Reference]:
         """
         Look up the object refs for all objects explicitly added or overwritten
@@ -1384,6 +1410,49 @@ PositionDict = dict[tuple[int, int], int | tuple[int, int]]
 # for historical reasons (inherited from refactored PyPDF2 logic).
 # Position can be an int (absolute file offset) or a
 # tuple (object stream reference)
+
+
+def _read_object_stream_header_number(stream, settings: ParserSettings) -> int:
+    misc.read_non_whitespace(stream, seek_back=True, settings=settings)
+    start = stream.tell()
+    try:
+        number = generic.NumberObject.read_from_stream(stream)
+    except InvalidOperation as e:
+        raise ValueError("Malformed number") from e
+    if settings.exact_extents:
+        # number objects can also be signed or fractional
+        length = stream.tell() - start
+        stream.seek(start)
+        if not stream.read(length).isdigit():
+            raise ValueError(f"Expected an unsigned integer, not {number}")
+    return number
+
+
+def parse_object_stream_header(
+    stream, count: int, settings: ParserSettings = DEFAULT_PARSER_SETTINGS
+) -> Iterator[tuple[int, int]]:
+    """
+    Parse the header of an object stream and yield the object number and
+    relative offset of its members one by one.
+
+    The header is only read as far as necessary, so errors are not raised until
+    the entry in question is reached.
+
+    :param stream:
+        A file-like object pointed to the start of the decoded object stream.
+    :param count:
+        The number of entries to read.
+    :param settings:
+        Parser settings.
+    :return:
+        A generator object yielding pairs of integers.
+    :raises ValueError:
+        If something other than a number is encountered.
+    """
+    for _ in range(count):
+        idnum = _read_object_stream_header_number(stream, settings)
+        offset = _read_object_stream_header_number(stream, settings)
+        yield idnum, offset
 
 
 OBJSTREAM_FORBIDDEN = (generic.IndirectObject, generic.StreamObject)
