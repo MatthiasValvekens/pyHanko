@@ -119,3 +119,4 @@ dictionaries/
 *.pdf
 
 testdata/
+*_results/
