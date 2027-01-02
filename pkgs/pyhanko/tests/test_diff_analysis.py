@@ -4845,3 +4845,154 @@ def test_diff_outcomes_golden(name):
         for base in range(reader.xrefs.total_revisions - 1)
     }
     assert outcomes == GOLDEN_OUTCOMES[name]
+
+
+def _pdf_with_text_field_ap():
+    w = PdfFileWriter()
+    w.insert_page(simple_page(w, 'Hello'))
+    ap = generic.StreamObject(
+        {
+            pdf_name('/Type'): pdf_name('/XObject'),
+            pdf_name('/Subtype'): pdf_name('/Form'),
+            pdf_name('/BBox'): generic.ArrayObject(
+                map(generic.NumberObject, (0, 0, 200, 20))
+            ),
+        },
+        stream_data=b'/Tx BMC BT /Helv 9 Tf 2 6 Td (100 EUR) Tj ET EMC',
+    )
+    page_ref = w.root['/Pages']['/Kids'][0]
+    ap_ref = w.add_object(ap)
+    text_field = generic.DictionaryObject(
+        {
+            pdf_name('/FT'): pdf_name('/Tx'),
+            pdf_name('/T'): generic.TextStringObject('Name'),
+            pdf_name('/V'): generic.TextStringObject('100 EUR'),
+            pdf_name('/Type'): pdf_name('/Annot'),
+            pdf_name('/Subtype'): pdf_name('/Widget'),
+            pdf_name('/F'): generic.NumberObject(4),
+            pdf_name('/Rect'): generic.ArrayObject(
+                map(generic.NumberObject, (20, 200, 220, 220))
+            ),
+            pdf_name('/DA'): generic.TextStringObject('/Helv 9 Tf 0 g'),
+            pdf_name('/P'): page_ref,
+            pdf_name('/AP'): generic.DictionaryObject({pdf_name('/N'): ap_ref}),
+        }
+    )
+    text_ref = w.add_object(text_field)
+    w.root['/AcroForm'] = generic.DictionaryObject(
+        {pdf_name('/Fields'): generic.ArrayObject([text_ref])}
+    )
+    page_ref.get_object()['/Annots'] = generic.ArrayObject([text_ref])
+    buf = BytesIO()
+    w.write(buf)
+    return buf, ap_ref.reference
+
+
+@pytest.mark.parametrize('lock_field', [True, False])
+def test_dss_update_after_field_with_unchanged_ap_stream(lock_field):
+    from pyhanko.sign.validation.dss import DocumentSecurityStore
+
+    buf, _ = _pdf_with_text_field_ap()
+    iw = IncrementalPdfFileWriter(buf)
+    field_mdp_spec = (
+        fields.FieldMDPSpec(fields.FieldMDPAction.INCLUDE, fields=['Name'])
+        if lock_field
+        else None
+    )
+    fields.append_signature_field(
+        iw,
+        fields.SigFieldSpec(
+            'Sig1',
+            box=(20, 100, 220, 160),
+            on_page=0,
+            field_mdp_spec=field_mdp_spec,
+        ),
+    )
+    signed = signers.sign_pdf(
+        iw, signers.PdfSignatureMetadata(field_name='Sig1'), signer=FROM_CA
+    )
+
+    # Revision 2: DSS-only update (the text field and its /AP /N stream are untouched)
+    iw = IncrementalPdfFileWriter(signed)
+    sig_contents = PdfFileReader(signed).embedded_signatures[0].pkcs7_content
+    DocumentSecurityStore.supply_dss_in_writer(
+        iw, sig_contents, certs=[FROM_CA.signing_cert]
+    )
+    out = BytesIO()
+    iw.write(out)
+
+    r = PdfFileReader(out)
+    result = DEFAULT_DIFF_POLICY.review_file(
+        r, base_revision=1, field_mdp_spec=field_mdp_spec
+    )
+    assert isinstance(result, DiffResult)
+    assert result.modification_level == ModificationLevel.LTA_UPDATES
+    assert result.changed_form_fields == set()
+
+
+def test_unchanged_ap_stream_not_flagged_in_earlier_revision():
+    from pyhanko.sign.validation.dss import DocumentSecurityStore
+
+    buf, ap_ref = _pdf_with_text_field_ap()
+    iw = IncrementalPdfFileWriter(buf)
+    field_mdp_spec = fields.FieldMDPSpec(
+        fields.FieldMDPAction.INCLUDE, fields=['Name']
+    )
+    fields.append_signature_field(
+        iw,
+        fields.SigFieldSpec(
+            'Sig1',
+            box=(20, 100, 220, 160),
+            on_page=0,
+            field_mdp_spec=field_mdp_spec,
+        ),
+    )
+    signed = signers.sign_pdf(
+        iw, signers.PdfSignatureMetadata(field_name='Sig1'), signer=FROM_CA
+    )
+
+    # Revision 2: DSS-only update
+    iw = IncrementalPdfFileWriter(signed)
+    sig_contents = PdfFileReader(signed).embedded_signatures[0].pkcs7_content
+    DocumentSecurityStore.supply_dss_in_writer(
+        iw, sig_contents, certs=[FROM_CA.signing_cert]
+    )
+    after_dss = BytesIO()
+    iw.write(after_dss)
+
+    # Revision 3: overwrite the field's /AP /N stream in place
+    iw = IncrementalPdfFileWriter(after_dss)
+    ap_obj = iw.prev.get_object(ap_ref)
+    ap_obj._data = b'/Tx BMC BT /Helv 9 Tf 2 6 Td (999 EUR) Tj ET EMC'
+    ap_obj._encoded_data = None
+    iw.update_container(ap_obj)
+    final = BytesIO()
+    iw.write(final)
+
+    r = PdfFileReader(final)
+    # Revision 1 -> 2 did not touch the /AP /N stream even though revision 3 did
+    rev2_result = DEFAULT_DIFF_POLICY.apply(
+        old=r.get_historical_resolver(1),
+        new=r.get_historical_resolver(2),
+        field_mdp_spec=field_mdp_spec,
+    )
+    assert rev2_result.modification_level == ModificationLevel.LTA_UPDATES
+    assert rev2_result.changed_form_fields == set()
+
+    # Revision 1 -> 3 did overwrite the locked field's /AP /N stream
+    with pytest.raises(
+        SuspiciousModification, match='form field Name is locked'
+    ):
+        DEFAULT_DIFF_POLICY.apply(
+            old=r.get_historical_resolver(1),
+            new=r.get_historical_resolver(3),
+            field_mdp_spec=field_mdp_spec,
+        )
+
+    # Without the lock, revision 1 -> 3 is allowed at FORM_FILLING and reports Name
+    rev3_unlocked = DEFAULT_DIFF_POLICY.apply(
+        old=r.get_historical_resolver(1),
+        new=r.get_historical_resolver(3),
+    )
+    assert rev3_unlocked.modification_level == ModificationLevel.FORM_FILLING
+    assert rev3_unlocked.changed_form_fields == {'Name'}
