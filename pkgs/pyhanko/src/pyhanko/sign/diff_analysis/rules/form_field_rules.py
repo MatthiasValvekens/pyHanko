@@ -908,9 +908,8 @@ def _allow_in_place_appearance_update(
         return
 
     new_ap_val = new_ap_raw.get_object()
+    new_xrefs = new.explicit_refs_in_revision()
     for key in ('/N', '/R', '/D'):
-        xrefs = old.reader.xrefs
-        old_rev = old.revision
         if isinstance(old_ap_val, generic.DictionaryObject):
             old_ap_stm_ref = old_ap_val.get_value_as_reference(
                 key, optional=True
@@ -921,15 +920,8 @@ def _allow_in_place_appearance_update(
             # if the refs are distinct, don't bother
             if new_ap_stm_ref != old_ap_stm_ref or old_ap_stm_ref is None:
                 continue
-            try:
-                last_change = xrefs.get_last_change(old_ap_stm_ref)
-            except KeyError:
-                # No revision defines this object, so the reference is
-                # treated as a reference to null (ISO 32000-2:2020, 7.3.9
-                # and 7.3.10): there is no stream to update in place.
-                continue
-            # if the old ref hasn't changed, don't bother
-            if last_change == old_rev:
+            # if the stream wasn't updated in this revision, don't bother
+            if old_ap_stm_ref not in new_xrefs:
                 continue
             if isinstance(old_ap_raw, generic.IndirectObject):
                 context = RelativeContext(
